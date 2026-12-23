@@ -6,7 +6,7 @@ BepInEx 5 + HarmonyX로 게임 파일을 바꾸지 않고 실행 중에 기능�
 > Unofficial quality-of-life mods for *Pocket Legend* (Steam), built with BepInEx 5 and HarmonyX.
 > Korean / English UI, toggled in-game from the title screen.
 
-**사용자** [모드 목록](#모드-목록) · [설치](#설치) · [알림과 문의](#알림과-문의) &nbsp;|&nbsp; **개발자** [어떻게 만들었나](#어떻게-만들었나) · [빌드](#빌드) · [개발 방식](#개발-방식)
+**사용자** [모드 목록](#모드-목록) · [공식 채택된 모드](#공식-채택된-모드-upstreamed) · [설치](#설치) · [알림과 문의](#알림과-문의) &nbsp;|&nbsp; **개발자** [어떻게 만들었나](#어떻게-만들었나) · [빌드](#빌드) · [개발 방식](#개발-방식)
 
 <img src="docs/images/mod_manager.jpg" width="560" alt="타이틀 화면의 모드 관리 메뉴">
 
@@ -14,23 +14,33 @@ BepInEx 5 + HarmonyX로 게임 파일을 바꾸지 않고 실행 중에 기능�
 
 | 분류 | 모드 | 목표 | 기능 | 사용법 |
 |---|---|---|---|---|
-| UX | **Item Sort**<br>아이템 정렬 | 많은 아이템을 원하는 순서로 보기 | 아이템 메뉴, 아이템 선택 창, 전투 더미 목록 위에 정렬 버튼 | 목록 위 **획득순 / 유형별 / 이름순 / 강화순** 클릭 |
-| UX | **Always Show Item Info**<br>우클릭 상세보기 | 어떤 상황에서도 아이템 상세보기 | 원래 안 되던 선택 창, 이벤트 선택지의 아이템 이름에서도 상세보기 | 아이템(또는 아이템 이름 툴팁)에서 **우클릭**. 전투 인벤토리 우클릭은 원래대로 '사용' |
-| UX | **Peek Hand Info**<br>손패 엿보기 | 아이템을 고르면서 손패도 확인 | '꺼낼 아이템을 선택하세요' 창을 접었을 때 손패 정보 표시 | 창을 **접어두기** 한 뒤 손패에 마우스 올리기 (보기 전용) |
+| UX | **Hand Peek Fix**<br>손패 엿보기 보정 | 공식 손패 엿보기를 흔들림 없이 | 선택 창을 접은 채 손패에 마우스를 올릴 때 카드가 커졌다 작아졌다 반복하는 문제 보정 (개발사 수정 전까지 임시) | 자동 적용 |
 | UX | **Inventory Fit**<br>인벤토리 맞춤 | 커진 인벤토리에 가려진 유물·캐릭터 보기 | 전투 인벤토리를 반투명하게, 클릭은 통과 | 전투 중 **Alt**. 누르고 있는 동안 / 누를 때마다 전환은 '나의 인벤토리' 화면 버튼으로 선택 |
 | UI | **Item Type Count**<br>유형별 개수 | 덱 구성을 한눈에 파악 | '아이템' 아이콘 아래 무기/방어구/스킬/귀속 2x2 표 + 총 개수 동그라미 | 자동 표시 |
-| UI | **Show Card Shortcut**<br>단축키 표시 | 키보드 단축키를 눈으로 확인 | 손패 위 숫자 1~0, 턴 종료 버튼 위 손패 수 / 10 | 전투 중 자동 표시, 숫자 키로 해당 손패 선택 |
 | UI | **Total InvenInfo**<br>인벤토리 합계 | 현재 배치의 화력·방어 파악 | 사용 가능한 아이템 기준 총/최대 피해·방어, 고고 마력, 스택 일월경·빈칸 | 전투 중 자동 표시. 위치(인벤토리 아래 / 머리 위)와 표시 줄은 모드 관리에서 |
 | BAL | **Fixed Enhance Cost**<br>강화 비용 고정 | 강화 부담 줄이기 | 대장간 강화 비용을 등급과 관계없이 강화석 1개로 | 대장간에서 평소처럼 강화 |
 | BAL | **Better Card Skip**<br>보상 넘기기 | 보상을 넘겨도 손해 보지 않기 | '카드 획득', '인벤토리 조각' 보상 줄에 '보상 넘기기 (+2)' 버튼 | 전투 승리 보상 화면에서 버튼 클릭 → 골드 2 |
 | BAL | **Better Start Choices**<br>시작 선택지 강화 | 더 좋은 시작 | 무작위 일반 유물 선택지 추가, 아이템 보상·인벤토리 조각을 희귀 등급으로 | 새 게임 시작 이벤트의 4번째 선택지 |
-| 공통 | **Mod Switch**<br>모드 관리 | 게임 안에서 모드 켜고 끄기 | 타이틀 메뉴에서 모드별 ON/OFF와 세부 옵션, 한국어/영어 | 타이틀 '게임종료' 위 **모드 관리** → 줄 클릭 |
+| 공통 | **Mod Switch**<br>모드 관리 | 게임 안에서 모드 켜고 끄기 | 타이틀 메뉴에서 모드별 ON/OFF와 세부 옵션, 한국어/영어 | 타이틀 화면 오른쪽 아래 **모드 관리** → 줄 클릭 |
 
 - **UX** 조작 편의 / **UI** 정보 표시 / **BAL** 밸런스 변경
 - BAL 모드는 **싱글 전용**입니다. 협동 플레이에서는 골드와 강화석을 일행이 함께 쓰기 때문에, 협동 중에는 자동으로 적용되지 않습니다.
 
-<img src="docs/images/hand_shortcut.jpg" width="560" alt="손패 위 숫자 단축키 표시"><br>
-<img src="docs/images/item_sort.jpg" width="560" alt="아이템 정렬 버튼">
+## 공식 채택된 모드 (Upstreamed)
+
+아래 4개 모드는 개발사가 기능을 받아들여 **2026-12-20 게임 업데이트(빌드 27595169)에 공식 기능으로 들어갔습니다.** 그래서 배포에서 빼고, 소스는 [`99_Upstreamed/`](99_Upstreamed/)에 보관합니다.
+
+| 모드 | 하던 일 | 공식 게임에서는 |
+|---|---|---|
+| **Item Sort**<br>아이템 정렬 | 아이템 목록에 획득순 / 유형별 / 이름순 / 강화순 정렬 버튼 | 같은 4가지 정렬 버튼, 선택한 정렬을 옵션에 저장 |
+| **Always Show Item Info**<br>우클릭 상세보기 | 선택 창, 이벤트 선택지의 아이템 이름에서도 우클릭 상세보기 | 선택 창, 상점, 덱, 아이템 이름 툴팁에서 우클릭 상세보기 |
+| **Peek Hand Info**<br>손패 엿보기 | '꺼낼 아이템을 선택하세요' 창을 접었을 때 손패 정보 표시 | 같은 상황에서 손패 엿보기 |
+| **Show Card Shortcut**<br>단축키 표시 | 손패 위 숫자 1~0, 턴 종료 버튼 위 손패 수 / 10 | 옵션 '손패 단축키 표시' + 턴 종료 위 손패 수 / 10 |
+
+> 이전 버전(v0.0.1)을 설치했다면 이 4개 DLL을 `BepInEx\plugins`에서 지워 주세요. 공식 기능과 함께 켜 두면 손패 카드가 커졌다 작아졌다를 반복하는 충돌이 생깁니다.
+
+<img src="docs/images/hand_shortcut.jpg" width="560" alt="모드 시절의 손패 숫자 단축키 표시 (현재 공식 기능)"><br>
+<img src="docs/images/item_sort.jpg" width="560" alt="모드 시절의 아이템 정렬 버튼 (현재 공식 기능)">
 
 ## 설치
 
@@ -100,7 +110,7 @@ BepInEx 5 + HarmonyX로 게임 파일을 바꾸지 않고 실행 중에 기능�
 
 ```powershell
 cd "<게임 폴더>\ModSource"
-dotnet build ItemSort\ItemSort.csproj -c Release                       # 빌드 후 BepInEx\plugins 로 자동 복사
+dotnet build EnhanceCost\EnhanceCost.csproj -c Release                 # 빌드 후 BepInEx\plugins 로 자동 복사
 dotnet build ModSwitch\ModSwitch.csproj -c Release -p:ModDev=true     # 개발용 (타이틀 자체 테스트 포함)
 .\tools\Package.ps1                                                    # 배포용 zip → dist\
 .\tools\Preview-SteamGuide.ps1 -Open                                   # 스팀 가이드 초안(BBCode) 미리보기
@@ -108,7 +118,8 @@ dotnet build ModSwitch\ModSwitch.csproj -c Release -p:ModDev=true     # 개발�
 
 ```
 ModSource/
-├─ <모드 이름>/Plugin.cs, <모드 이름>.csproj   모드 10개 + ModSwitch(모드 관리)
+├─ <모드 이름>/Plugin.cs, <모드 이름>.csproj   모드 7개 + ModSwitch(모드 관리)
+├─ 99_Upstreamed/<모드 이름>/                  공식 채택된 모드 4개 (배포 제외, -p:Deploy=true 일 때만 plugins 로 복사)
 ├─ tools/Package.ps1                          배포 zip 생성
 ├─ tools/Preview-SteamGuide.ps1               스팀 가이드 미리보기
 └─ docs/                                      스팀 가이드 초안, 이미지
