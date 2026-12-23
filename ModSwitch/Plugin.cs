@@ -36,8 +36,12 @@ namespace PocketLegend.ModSwitch
     /// 0.6.1
     ///  - 분류 3가지 정렬: UX(조작 편의) → UI(정보 표시) → BAL(밸런스 변경)
     ///  - 타이틀 자체 테스트(스크린샷)는 개발용 빌드(-p:ModDev=true)에만 포함
+    ///
+    /// 0.7.0 (게임 빌드 27595169 대응)
+    ///  - "모드 관리"를 공식 메뉴 줄에서 빼서 타이틀 오른쪽 아래 모서리로 (흰 글자 + 선택 시 청록 외곽선, 공식 메뉴와 구분)
+    ///  - 목록: 모드 이름 / ON·OFF 두 열 좌측 정렬, 이전·다음 페이지 버튼 둘 다 표시, 화면 아래까지 칸 사용
     /// </summary>
-    [BepInPlugin(Guid, "Mod Switch", "0.6.1")]
+    [BepInPlugin(Guid, "Mod Switch", "0.7.0")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.modswitch";
@@ -143,8 +147,9 @@ namespace PocketLegend.ModSwitch
         private static ButtonUI GetButton(TitleUI t, string field) =>
             AccessTools.Field(typeof(TitleUI), field)?.GetValue(t) as ButtonUI;
 
+        /// <summary>게임 빌드 27595169 부터 이 필드가 없어짐(TitleUI.LayoutMenu 가 ActiveMenualSelections 를 직접 만듦) → null</summary>
         private static List<MenualSelectionUI> MenualSelections(TitleUI t) =>
-            (List<MenualSelectionUI>)MenualSelectionsField.GetValue(t);
+            MenualSelectionsField?.GetValue(t) as List<MenualSelectionUI>;
 
         private static List<MenualSelectionUI> ActiveSelections(TitleUI t) =>
             (List<MenualSelectionUI>)ActiveSelectionsProp.GetValue(t);
@@ -168,7 +173,7 @@ namespace PocketLegend.ModSwitch
 
                 menuButton = CloneTitleButton(source, Text.MenuTitle, OpenList);
                 menuButton.gameObject.name = "ModSwitch_MenuButton";
-                menuButton.transform.SetParent(exit.transform.parent, false);
+                PlaceCornerButton(t);
                 loggedLayout = false;
                 shownKorean = Text.IsKorean;
                 Plugin.Log.LogInfo($"'모드 관리' 메뉴 추가됨 (원본: {source.name}, 간격 {step:0.#})");
@@ -218,69 +223,80 @@ namespace PocketLegend.ModSwitch
         }
 
         /// <summary>
-        /// 보이는 메뉴 버튼을 위에서부터 한 칸 간격으로 다시 쌓고, "모드 관리"를 게임종료 바로 위에 넣는다.
-        /// 위치가 이미 맞으면 아무것도 바꾸지 않으므로 매 프레임 호출해도 됨.
+        /// 0.7.0: "모드 관리"는 공식 메뉴 줄에 끼우지 않고 타이틀 화면 오른쪽 아래 모서리에 따로 둔다.
+        /// (공식 메뉴로 오해해서 모드 문의가 개발사로 가지 않도록 구분)
+        /// 공식 메뉴 배치는 게임(TitleUI.LayoutMenu)에 맡기고 건드리지 않는다. 매 프레임 호출해도 됨.
         /// </summary>
         public static void Layout()
         {
             if (title == null || menuButton == null || listRows.Count > 0) return; // 목록 모드 중에는 건드리지 않음
             try
             {
-                var exit = GetButton(title, "exitButton");
-                if (exit == null) return;
-                var ordered = GameButtons(exit.transform.parent);
-                if (ordered.Count == 0) return;
-
-                int exitIndex = ordered.IndexOf((RectTransform)exit.transform);
-                ordered.Insert(exitIndex >= 0 ? exitIndex : ordered.Count, (RectTransform)menuButton.transform);
-
-                var top = ordered[0].anchoredPosition;
-                bool moved = false;
-                for (int i = 0; i < ordered.Count; i++)
-                {
-                    var target = new Vector2(top.x, top.y - step * i);
-                    if ((ordered[i].anchoredPosition - target).sqrMagnitude > 0.25f)
-                    {
-                        ordered[i].anchoredPosition = target;
-                        moved = true;
-                    }
-                }
-
-                SyncKeyboardOrder(exit);
-
-                if (moved && !loggedLayout)
+                var rt = (RectTransform)menuButton.transform;
+                if (rt.parent != title.transform) PlaceCornerButton(title);
+                SyncKeyboardOrder();
+                if (!loggedLayout)
                 {
                     loggedLayout = true;
-                    Plugin.Log.LogInfo("메뉴 배치: " + string.Join(" / ", ordered.Select(r => r.name)));
+                    var root = (RectTransform)title.transform;
+                    Plugin.Log.LogInfo($"'모드 관리' 오른쪽 아래 배치 (타이틀 영역 {root.rect.width:0}x{root.rect.height:0}, 버튼 {rt.rect.width:0}x{rt.rect.height:0})");
                 }
-                else if (moved) loggedLayout = false; // 협동 플레이 추가 등으로 다시 바뀌면 한 번 더 기록
             }
             catch (Exception e)
             {
                 Plugin.Log.LogError(e);
+                menuButton = null; // 같은 오류가 매 프레임 반복되지 않도록 (다음 TitleUI.Show 때 다시 만듦)
             }
         }
 
-        /// <summary>키보드 이동 순서도 화면 순서와 같게: "모드 관리"를 게임종료 바로 앞에</summary>
-        private static void SyncKeyboardOrder(ButtonUI exit)
+        private const float CornerMarginX = 56f;     // 오른쪽 끝에서 떨어진 거리
+        private const float CornerMarginY = 40f;     // 아래쪽 끝에서 떨어진 거리
+        private const float CornerTextScale = 0.6f;  // 공식 메뉴보다 작게
+
+        /// <summary>타이틀 화면(TitleUI) 오른쪽 아래 모서리에 고정. 타이틀이 꺼지면 함께 꺼진다</summary>
+        private static void PlaceCornerButton(TitleUI t)
+        {
+            var rt = (RectTransform)menuButton.transform;
+            rt.SetParent(t.transform, false);
+            rt.anchorMin = rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = new Vector2(-CornerMarginX, CornerMarginY);
+            rt.SetAsLastSibling();
+            foreach (var tmp in menuButton.GetComponentsInChildren<TMPro.TMP_Text>(true))
+            {
+                tmp.enableWordWrapping = false;
+                tmp.enableAutoSizing = false;
+                tmp.fontSize *= CornerTextScale;
+                tmp.alignment = TMPro.TextAlignmentOptions.BottomRight;
+            }
+            // 2색: 흰 글자 + 청록(게임의 선택 외곽선 색). 평소 외곽선은 어두운 회색이라 공식 메뉴(보라 외곽선)와 구분됨
+            menuButton.OnSetState = (state, b) => CornerState(state, b);
+            CornerState(ButtonUI.ButtonState.Default, menuButton);
+        }
+
+        private static readonly FieldInfo EnterOutlineField = AccessTools.Field(typeof(TitleUI), "enterOutLineColor");
+        private static readonly Color CornerOutline = new Color(0.12f, 0.12f, 0.14f, 1f);
+
+        private static void CornerState(ButtonUI.ButtonState state, ButtonUI b)
+        {
+            bool hot = state == ButtonUI.ButtonState.Enter || state == ButtonUI.ButtonState.Down;
+            Color accent = EnterOutlineField?.GetValue(title) is Color c ? c : new Color(0.35f, 0.8f, 0.78f, 1f);
+            foreach (var tmp in b.GetComponentsInChildren<TMPro.TMP_Text>(true))
+            {
+                tmp.color = Color.white;
+                tmp.fontMaterial.SetColor(TMPro.ShaderUtilities.ID_OutlineColor, hot ? accent : CornerOutline);
+            }
+        }
+
+        /// <summary>키보드 이동: 공식 메뉴 맨 아래(게임종료) 다음 칸으로 "모드 관리"에 갈 수 있게 목록 맨 끝에 붙임</summary>
+        private static void SyncKeyboardOrder()
         {
             var mine = menuButton.GetComponent<MenualSelectionUI>();
-            var exitSel = exit.GetComponent<MenualSelectionUI>();
-            var list = MenualSelections(title);
-            if (mine == null || list == null) return;
-
-            int want = exitSel != null ? list.IndexOf(exitSel) : -1;
-            int cur = list.IndexOf(mine);
-            if (cur >= 0 && want >= 0 && cur == want - 1) return; // 이미 올바른 위치
-
-            if (cur >= 0) list.RemoveAt(cur);
-            want = exitSel != null ? list.IndexOf(exitSel) : -1;
-            list.Insert(want >= 0 ? want : list.Count, mine);
-
-            if (ActiveSelections(title) != null)
-                ActiveSelectionsProp.SetValue(title, list
-                    .Where(x => x != null && x.gameObject.activeInHierarchy && !x.GetComponent<ButtonUI>().IsDisable)
-                    .ToList());
+            var active = ActiveSelections(title);
+            if (mine == null || active == null) return;
+            if (active.Count > 0 && active[active.Count - 1] == mine) return;
+            active.Remove(mine);
+            active.Add(mine);
         }
 
         /// <summary>
@@ -346,13 +362,33 @@ namespace PocketLegend.ModSwitch
             CloseList();
 
             // 현재 메뉴의 맨 위 위치와 칸 수를 기억 (목록은 이 칸 수 안에서만 쌓으므로 화면 밖으로 넘어가지 않음)
-            var container = menuButton.transform.parent;
+            var exit = GetButton(title, "exitButton");
+            if (exit == null) return;
+            var container = exit.transform.parent;
+            listContainer = container;
             var visible = GameButtons(container);
-            visible.Add((RectTransform)menuButton.transform);
+            if (visible.Count == 0) return;
             listTop = visible.OrderByDescending(r => r.anchoredPosition.y).First().anchoredPosition;
+            listWidth = Mathf.Max(visible.Max(r => r.rect.width), ListMinWidth);
+            menuButton.gameObject.SetActive(false); // 목록을 보는 동안 모서리 버튼은 숨김
             // 목록 줄은 원래 메뉴보다 촘촘하게(0.75칸) 쌓되, 원래 메뉴가 차지하던 높이는 넘지 않음
             listStep = step * ListStepRatio;
-            listSlots = Math.Max(Mathf.FloorToInt((visible.Count - 1) * step / listStep + 0.001f) + 1, 4);
+            int menuSlots = Mathf.FloorToInt((visible.Count - 1) * step / listStep + 0.001f) + 1;
+            // 0.7.0: 메뉴 맨 위부터 타이틀 화면 아래 끝(여백 1칸)까지 쓸 수 있는 칸 수. 공식 메뉴가 5줄로 줄어 원래 높이만으로는 모자람
+            var corners = new Vector3[4];
+            ((RectTransform)title.transform).GetWorldCorners(corners);
+            float topLocalY = visible.OrderByDescending(r => r.anchoredPosition.y).First().localPosition.y;
+            float bottomLocalY = container.InverseTransformPoint(corners[0]).y;
+            // 목록은 로고 바로 아래(화면 위에서 ListTopRatio 지점)부터 시작해 한 페이지에 더 많이 담음
+            float limitLocalY = container.InverseTransformPoint(Vector3.Lerp(corners[1], corners[0], ListTopRatio)).y;
+            if (limitLocalY > topLocalY)
+            {
+                listTop.y += limitLocalY - topLocalY; // anchoredPosition 과 localPosition 은 같은 축이라 차이만큼 올리면 됨
+                topLocalY = limitLocalY;
+            }
+            int roomSlots = Mathf.FloorToInt((topLocalY - bottomLocalY - step) / listStep) + 1;
+            listSlots = Math.Max(Math.Max(menuSlots, roomSlots), 4);
+            Plugin.Log.LogInfo($"목록 칸 수 {listSlots} (메뉴 {menuSlots}, 화면 {roomSlots}), 폭 {listWidth:0}");
 
             // 원래 메뉴 버튼들을 잠시 숨김
             for (int i = 0; i < container.childCount; i++)
@@ -380,9 +416,12 @@ namespace PocketLegend.ModSwitch
             PageCount = pages.Count;
             page = ((requested % PageCount) + PageCount) % PageCount; // 마지막 페이지에서 "다음"을 누르면 첫 페이지로
 
-            var container = menuButton.transform.parent;
+            var container = listContainer;
             var source = CloneSource(title);
             var scales = new List<float>();
+            var slots = new List<int>();      // 몇 번째 줄에 놓을지 (같은 줄에 두 버튼이 올 수 있음)
+            var places = new List<Place>();
+            int slot = 0;
             foreach (var entry in pages[page])
             {
                 ButtonUI row = null;
@@ -395,28 +434,58 @@ namespace PocketLegend.ModSwitch
                 });
                 listRows.Add(row);
                 scales.Add(e.IsOption ? OptionTextScale : ModTextScale);
+                slots.Add(slot++);
+                places.Add(Place.Full);
             }
             if (PageCount > 1)
             {
-                listRows.Add(CloneTitleButton(source, Text.NextPage(page + 1, PageCount), () => ShowPage(page + 1)));
-                scales.Add(ModTextScale);
+                // 게시판처럼 페이지 줄은 항상 같은 높이: 가장 긴 페이지의 줄 수 + 빈 줄 1칸 아래에 고정
+                slot = pages.Max(p => p.Count) + 1;
+                // [◀ 이전 페이지 |  2 / 3  | 다음 페이지 ▶]  처음/끝에서는 반대쪽 끝으로 넘어감
+                listRows.Add(CloneTitleButton(source, Text.PrevPage, () => ShowPage(page - 1)));
+                scales.Add(ModTextScale); slots.Add(slot); places.Add(Place.NavLeft);
+                listRows.Add(CloneTitleButton(source, $"{page + 1} / {PageCount}", () => { }));
+                scales.Add(ModTextScale); slots.Add(slot); places.Add(Place.NavCenter);
+                listRows.Add(CloneTitleButton(source, Text.NextPage, () => ShowPage(page + 1)));
+                scales.Add(ModTextScale); slots.Add(slot++); places.Add(Place.NavRight);
             }
+            else slot++; // 모드 목록과 돌아가기 사이 빈 줄
             listRows.Add(CloneTitleButton(source, Text.Back, CloseList));
-            scales.Add(ModTextScale);
+            scales.Add(ModTextScale); slots.Add(slot); places.Add(Place.FullRight);
 
             for (int i = 0; i < listRows.Count; i++)
             {
                 var rt = (RectTransform)listRows[i].transform;
                 rt.SetParent(container, false);
-                rt.anchoredPosition = new Vector2(listTop.x, listTop.y - listStep * i);
-                // 촘촘하게 쌓은 만큼 클릭 영역 높이도 줄여서 위아래 줄과 겹치지 않게
-                if (Mathf.Approximately(rt.anchorMin.y, rt.anchorMax.y) && rt.sizeDelta.y > listStep)
-                    rt.sizeDelta = new Vector2(rt.sizeDelta.x, listStep);
+                // 줄 안에서 차지하는 구간 (왼쪽 끝 비율, 폭 비율)
+                float from = 0f, span = 1f;
+                if (places[i] == Place.NavLeft) span = NavSideRatio;
+                else if (places[i] == Place.NavCenter) { from = NavSideRatio; span = 1f - 2f * NavSideRatio; }
+                else if (places[i] == Place.NavRight) { from = 1f - NavSideRatio; span = NavSideRatio; }
+                float width = listWidth * span;
+                // 목록 전체 폭의 왼쪽 끝을 기준으로 계산 (pivot 이 가운데가 아니어도 맞도록)
+                float left = listTop.x - rt.pivot.x * listWidth;
+                float x = left + listWidth * from + rt.pivot.x * width;
+                rt.anchoredPosition = new Vector2(x, listTop.y - listStep * slots[i]);
+                // 촘촘하게 쌓은 만큼 클릭 영역 높이도 줄여서 위아래 줄과 겹치지 않게, 폭은 두 열이 들어가게 넓힘
+                if (Mathf.Approximately(rt.anchorMin.x, rt.anchorMax.x) && Mathf.Approximately(rt.anchorMin.y, rt.anchorMax.y))
+                    rt.sizeDelta = new Vector2(width, Mathf.Min(rt.sizeDelta.y, listStep));
                 FitText(listRows[i], scales[i]);
+                // 모드 줄·이전은 왼쪽, 페이지 번호는 가운데, 다음·돌아가기는 오른쪽 정렬
+                var align = places[i] == Place.NavRight || places[i] == Place.FullRight ? TMPro.TextAlignmentOptions.MidlineRight
+                    : places[i] == Place.NavCenter ? TMPro.TextAlignmentOptions.Midline
+                    : TMPro.TextAlignmentOptions.MidlineLeft;
+                foreach (var tmp in listRows[i].GetComponentsInChildren<TMPro.TMP_Text>(true))
+                    tmp.alignment = align;
+                // 페이지 번호는 표시만: 마우스가 반응하지 않게
+                if (places[i] == Place.NavCenter)
+                    foreach (var g in listRows[i].GetComponentsInChildren<UnityEngine.UI.Graphic>(true))
+                        g.raycastTarget = false;
             }
 
             // 키보드 이동 대상을 목록 버튼으로 교체
-            var rowSels = listRows.Select(r => r.GetComponent<MenualSelectionUI>()).Where(s => s != null).ToList();
+            var rowSels = listRows.Where((r, i) => places[i] != Place.NavCenter) // 페이지 번호는 키보드로 건너뜀
+                .Select(r => r.GetComponent<MenualSelectionUI>()).Where(s => s != null).ToList();
             ActiveSelectionsProp.SetValue(title, rowSels);
             if (keyboard && rowSels.Count > 0) rowSels[0].Enter();
         }
@@ -443,6 +512,7 @@ namespace PocketLegend.ModSwitch
             foreach (var go in hiddenOriginals)
                 if (go != null) go.SetActive(true);
             hiddenOriginals.Clear();
+            if (menuButton != null) menuButton.gameObject.SetActive(true);
 
             if (title != null && savedActive != null)
             {
@@ -453,8 +523,18 @@ namespace PocketLegend.ModSwitch
             }
         }
 
+        // 두 열: 이름은 왼쪽, 값은 ValueColumn 위치에서 시작 (TMP <pos> 는 글자 영역 폭의 % 기준)
+        private const string ValueColumn = "<pos=74%>";
+        private const string OptionIndent = "<indent=5%>";
+        private const float ListMinWidth = 760f;
+        private enum Place { Full, NavLeft, NavCenter, NavRight, FullRight }
+        private const float NavSideRatio = 0.38f;    // 페이지 줄: 이전 38% | 번호 24% | 다음 38%
+        private const float ListTopRatio = 0.4f;     // 목록 첫 줄 위치: 화면 위에서 40% (로고 아래)
+        private static float listWidth;
+        private static Transform listContainer;
+
         private static string Label(string name, bool on) =>
-            on ? $"{name} : ON" : $"{name} : <color=#888888>OFF</color>";
+            name + ValueColumn + (on ? "ON" : "<color=#888888>OFF</color>");
 
         /// <summary>
         /// 글자 크기를 원래의 scale 배로 맞추고, 이름이 길면 줄바꿈 없이 더 줄여서 한 줄에 맞춤 (최소 원래 크기의 50%)
@@ -505,7 +585,8 @@ namespace PocketLegend.ModSwitch
         private static List<List<Row>> BuildPages(List<ModGroup> groups)
         {
             int total = groups.Sum(g => g.Rows.Count);
-            int capacity = total + 1 <= listSlots ? Math.Max(total, 1) : Math.Max(listSlots - 2, 1);
+            // 아래 조작 줄: 한 페이지면 빈 줄 + 돌아가기 (2칸), 여러 페이지면 빈 줄 + 이전/다음 + 돌아가기 (3칸)
+            int capacity = total + 2 <= listSlots ? Math.Max(total, 1) : Math.Max(listSlots - 3, 1);
             var pages = new List<List<Row>>();
             var current = new List<Row>();
             foreach (var group in groups)
@@ -582,7 +663,7 @@ namespace PocketLegend.ModSwitch
                     };
                     group.Rows.Add(new Row
                     {
-                        Label = () => "  - " + (textOf(null) ?? key) + " : " + OptionValueText(option, textOf),
+                        Label = () => OptionIndent + "- " + (textOf(null) ?? key) + ValueColumn + OptionValueText(option, textOf),
                         Toggle = () => CycleOption(option),
                         IsOption = true
                     });
@@ -656,9 +737,8 @@ namespace PocketLegend.ModSwitch
         public static string MenuTitle => IsKorean ? "모드 관리" : "Mods";
         public static string Back => IsKorean ? "돌아가기" : "Back";
         public static string SingleOnly => IsKorean ? "[싱글 전용]" : "[Single only]";
-        /// <summary>마지막 페이지에서는 첫 페이지로 돌아가므로 문구도 그에 맞춤</summary>
-        public static string NextPage(int cur, int total) => cur < total
-            ? (IsKorean ? $"다음 페이지 ({cur}/{total})" : $"Next page ({cur}/{total})")
-            : (IsKorean ? $"첫 페이지로 ({cur}/{total})" : $"First page ({cur}/{total})");
+        /// <summary>문구는 항상 같게. 처음/마지막 페이지에서 누르면 반대쪽 끝으로 넘어감</summary>
+        public static string NextPage => IsKorean ? "다음 페이지 ▶" : "Next page ▶";
+        public static string PrevPage => IsKorean ? "◀ 이전 페이지" : "◀ Previous page";
     }
 }

@@ -25,7 +25,7 @@
 #>
 param(
     [string]$BepInExVersion = "5.4.23.6",
-    [string]$GameBuild = "26896844",       # Steam 빌드 번호 (steamapps\appmanifest_3129790.acf 의 buildid)
+    [string]$GameBuild = "27595169",       # Steam 빌드 번호 (steamapps\appmanifest_3129790.acf 의 buildid)
     [switch]$SkipBuild
 )
 
@@ -41,14 +41,12 @@ $Utf8Bom  = New-Object System.Text.UTF8Encoding($true)
 # ── 모드 목록 (폴더명 → 설명). 새 모드를 만들면 여기에 한 줄 추가 ──────────────────
 #    분류(UX / UI / BAL), 한국어 이름, 싱글 전용 여부는 각 Plugin.cs 의 상수(ModCategory, NameKo, SingleOnly)에서 자동으로 읽음
 $Mods = [ordered]@{
+    # (공식 게임에 채택된 ItemSort, AlwaysShowItemInfo, PeekHandInfo, ShowCardShortcut 은 99_Upstreamed 에 보관, 배포 제외)
     # UX: 조작 편의
-    "ItemSort"           = @{ Desc = "아이템 목록(아이템 메뉴, 선택 창, 전투 더미)에 정렬 버튼 추가: 획득순 / 유형별 / 이름순 / 강화순" }
-    "AlwaysShowItemInfo" = @{ Desc = "아이템 선택 창, 이벤트 선택지의 아이템 툴팁 등에서 우클릭으로 상세보기 (전투 인벤토리의 우클릭 사용은 그대로)" }
-    "PeekHandInfo"       = @{ Desc = "전투 중 '꺼낼 아이템 선택' 창을 접어둔 상태에서 손패에 마우스를 올리면 정보 표시 (보기 전용)" }
+    "HandPeekFix"        = @{ Desc = "공식 '손패 엿보기'(선택 창을 접은 채 손패에 마우스 올리기)에서 카드가 커졌다 작아졌다 반복하는 문제 보정 (개발사 수정 전까지 임시)" }
     "InventoryFit"       = @{ Desc = "Alt 키로 전투 인벤토리를 반투명하게 해서 가려진 유물·캐릭터 보기 (누르고 있는 동안 / 누를 때마다 전환, '나의 인벤토리' 화면에서 변경)" }
     # UI: 정보 표시
     "ItemCount"          = @{ Desc = "오른쪽 위 '아이템' 아이콘 아래에 유형별 보유 수(무기/방어구/스킬/귀속) 2x2 표, 아이콘 오른쪽 아래에 총 보유 개수 동그라미" }
-    "ShowCardShortcut"   = @{ Desc = "전투 손패 위에 숫자 단축키(1~0) 표시, 턴 종료 버튼 위에 손패 수 / 10 표시" }
     "TotalInvenInfo"     = @{ Desc = "전투 인벤토리의 사용 가능한 아이템 기준 총/최대 피해·방어 표, 고고는 마력, 스택은 일월경·빈칸 (위치: 인벤토리 아래 / 캐릭터 머리 위)" }
     # BAL: 밸런스 변경 (협동 플레이 중 자동 비적용)
     "EnhanceCost"        = @{ Desc = "대장간 강화 비용을 등급과 관계없이 강화석 1개로 고정 (설정에서 개수 변경 가능)" }
@@ -198,7 +196,7 @@ PocketLegend Mod Control By Clann (비공식 팬 모드)  $date
 $mods[공통 - Base 에 포함]
 - BepInEx $BepInExVersion : 모드를 불러오는 로더 (게임 파일은 바꾸지 않음)
 - $($switch.Name) v$($switch.Version)
-    타이틀 화면 '게임종료' 위의 '모드 관리' 메뉴에서 모드별 ON/OFF와 세부 옵션을 바꿉니다.
+    타이틀 화면 오른쪽 아래 '모드 관리'에서 모드별 ON/OFF와 세부 옵션을 바꿉니다.
     게임 언어가 한국어면 한국어, 그 외에는 영어로 표시됩니다.
 
 $install
