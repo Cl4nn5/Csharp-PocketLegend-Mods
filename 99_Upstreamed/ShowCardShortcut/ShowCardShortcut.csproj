@@ -6,7 +6,7 @@
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <GameDir>$(MSBuildThisFileDirectory)..\..</GameDir>
+    <GameDir>$(MSBuildThisFileDirectory)..\..\..</GameDir>
     <ManagedDir>$(GameDir)\PocketLegend_Data\Managed</ManagedDir>
   </PropertyGroup>
 
@@ -26,8 +26,8 @@
     <Reference Include="Unity.TextMeshPro"><HintPath>$(ManagedDir)\Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
-  <!-- 빌드 후 BepInEx\plugins 로 자동 복사 -->
-  <Target Name="CopyToPlugins" AfterTargets="Build">
+  <!-- 공식 채택(Upstreamed): 게임에 다시 넣을 때만 -p:Deploy=true 로 빌드하면 BepInEx\plugins 로 복사 -->
+  <Target Name="CopyToPlugins" AfterTargets="Build" Condition="'$(Deploy)' == 'true'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)\BepInEx\plugins" />
   </Target>
 </Project>
