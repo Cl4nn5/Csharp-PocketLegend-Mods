@@ -15,12 +15,15 @@ namespace PocketLegend.BetterCardSkip
     /// "보상 넘기기 (+2)" 버튼을 붙인다. 누르면 그 보상을 포기하고 골드를 받는다.
     ///
     /// 게임 흐름:
-    ///  - 보상 목록: Reward.GetBattleRewards → AddMoney / AddCard() / AddInventoryPiece(grade) ...
+    ///  - 보상 목록: Reward.GetBattleRewards → AddMoney / AddCard(PartyType?) / AddInventoryPiece(grade) ...
     ///  - 보상 줄 UI: RewardElementUI.Apply(reward) (줄 오브젝트는 재사용되므로 매번 버튼 표시 여부를 갱신)
     ///  - 받음 처리: reward.Get(ui) → 줄 숨김 + IsGet = true, 전부 받으면 보상 화면이 닫힘
     ///  - 카드 선택 창의 "취소"는 보상 목록으로 돌아가기일 뿐이라 골드 지급 대상이 아님
+    ///
+    /// 0.3.2: 게임 빌드 27595169 에서 AddCard() 가 AddCard(PartyType?) 로 바뀌어 패치가 빠지고
+    ///        버튼이 안 뜨던 문제 수정. 카드 보상 두 오버로드를 모두 이름 대신 타입으로 지정.
     /// </summary>
-    [BepInPlugin(Guid, "Better Card Skip", "0.3.1")]
+    [BepInPlugin(Guid, "Better Card Skip", "0.3.2")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.bettercardskip";
@@ -48,8 +51,11 @@ namespace PocketLegend.BetterCardSkip
         private static readonly ConditionalWeakTable<Reward, object> Skippable = new ConditionalWeakTable<Reward, object>();
         private static readonly object Tag = new object();
 
-        [HarmonyPostfix, HarmonyPatch(typeof(Reward), nameof(Reward.AddCard), new Type[0])]
+        [HarmonyPostfix, HarmonyPatch(typeof(Reward), nameof(Reward.AddCard), new[] { typeof(PartyType?) })]
         private static void Reward_AddCard(Reward __result) => Mark(__result);
+
+        [HarmonyPostfix, HarmonyPatch(typeof(Reward), nameof(Reward.AddCard), new[] { typeof(System.Collections.Generic.List<CardData>) })]
+        private static void Reward_AddCardList(Reward __result) => Mark(__result);
 
         [HarmonyPostfix, HarmonyPatch(typeof(Reward), nameof(Reward.AddInventoryPiece))]
         private static void Reward_AddInventoryPiece(Reward __result) => Mark(__result);
