@@ -16,3 +16,6 @@ obj/
 dist/
 .cache/
 docs/*_preview.html
+
+# 의도 문서 (개인 기록, 저장소에 올리지 않음)
+docs/intent/
