@@ -22,7 +22,7 @@ namespace PocketLegend.InventoryFit
     ///        상단 정보, 그 안에 붙은 모드 표시)를 반투명하게 하고, 캐릭터·적(체력바/방어도/버프/공격 의도 포함)만 그대로 둔다.
     ///        반투명 정도(PeekAlpha)를 모드 관리에서 −/+ 로 조절 (5%씩).
     /// </summary>
-    [BepInPlugin(Guid, "Inventory Fit", "0.4.0")]
+    [BepInPlugin(Guid, "Inventory Fit", "0.4.1")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.inventoryfit";
@@ -270,7 +270,9 @@ namespace PocketLegend.InventoryFit
             if (Plugin.IsToggle)
             {
                 var key = Plugin.PeekKey.Value.MainKey;
-                if (Input.GetKeyDown(key)) armed = true;
+                bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);   // Ctrl+Alt 는 유물 강제 보기(RelicPeek) 몫
+                if (Input.GetKeyDown(key)) armed = !ctrl;
+                else if (armed && ctrl) armed = false;
                 else if (armed && Input.anyKeyDown) armed = false; // Alt+Tab 처럼 다른 키와 같이 누른 경우는 전환하지 않음
                 if (Input.GetKeyUp(key))
                 {
