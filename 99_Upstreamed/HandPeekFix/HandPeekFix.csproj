@@ -6,7 +6,7 @@
     <Nullable>disable</Nullable>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <GameDir>$(MSBuildThisFileDirectory)..\..</GameDir>
+    <GameDir>$(MSBuildThisFileDirectory)..\..\..</GameDir>
     <ManagedDir>$(GameDir)\PocketLegend_Data\Managed</ManagedDir>
   </PropertyGroup>
 
@@ -27,7 +27,7 @@
   </ItemGroup>
 
   <!-- 빌드 후 BepInEx\plugins 로 자동 복사 -->
-  <Target Name="CopyToPlugins" AfterTargets="Build">
+  <Target Name="CopyToPlugins" AfterTargets="Build" Condition="'$(Deploy)' == 'true'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)\BepInEx\plugins" />
   </Target>
 </Project>
