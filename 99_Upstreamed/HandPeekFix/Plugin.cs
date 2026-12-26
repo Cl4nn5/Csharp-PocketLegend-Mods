@@ -17,6 +17,7 @@ namespace PocketLegend.HandPeekFix
     /// 방법: 평소 마우스 호버처럼 움직이지 않는 영역 pickupRectUI(카드가 놓인 자리에 고정)로 판정한다.
     ///       FindCard 를 부르는 곳은 SelectDeckUI 의 엿보기 하나뿐이라 다른 동작에는 영향 없음.
     /// 개발사가 고치면 필요 없어지는 임시 보정.
+    /// → 2026-12-26 게임 업데이트(빌드 27647331)에서 개발사가 고쳐서 제거. 배포 제외, 소스만 보관
     /// </summary>
     [BepInPlugin(Guid, "Hand Peek Fix", "0.1.0")]
     public class Plugin : BaseUnityPlugin
