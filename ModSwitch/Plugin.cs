@@ -25,7 +25,7 @@ namespace PocketLegend.ModSwitch
     /// 0.5.0
     ///  - 게임 언어 설정(Option.languageKey)이 한국어면 한국어, 그 외에는 영어로 표시
     ///  - 각 모드 Plugin 클래스의 표시 정보(ModCategory / NameKo / SingleOnly 상수)를 리플렉션으로 읽어
-    ///    "UX_아이템 정렬", "BAL_강화 비용 고정 [싱글 전용]" 처럼 표시 (정보가 없는 다른 모드는 이름 그대로)
+    ///    "UX_아이템 정렬", "BAL_강화 비용 고정 [온라인 협동 제외]" 처럼 표시 (정보가 없는 다른 모드는 이름 그대로)
     ///  - 모드가 많아도 화면 밖으로 내려가지 않도록, 원래 메뉴가 차지하던 칸 수 안에서 페이지로 나눔
     ///  - 이름이 길면 줄바꿈 없이 글자 크기를 줄여 한 줄에 맞춤
     ///
@@ -40,8 +40,13 @@ namespace PocketLegend.ModSwitch
     /// 0.7.0 (게임 빌드 27595169 대응)
     ///  - "모드 관리"를 공식 메뉴 줄에서 빼서 타이틀 오른쪽 아래 모서리로 (흰 글자 + 선택 시 청록 외곽선, 공식 메뉴와 구분)
     ///  - 목록: 모드 이름 / ON·OFF 두 열 좌측 정렬, 이전·다음 페이지 버튼 둘 다 표시, 화면 아래까지 칸 사용
+    ///
+    /// 0.8.0
+    ///  - 숫자 세부 옵션: MenuOptions 에 "섹션/키[최소~최대]" 로 쓰면 "- 이름   [ − ]  N  [ + ]" 줄 (1씩, 끝에서 멈춤)
+    ///    키보드는 위/아래로 [ − ], [ + ] 에 차례로 감
+    ///  - "섹션/키[최소~최대,간격]" 로 소수 간격도 가능 (예: InventoryFit PeekAlpha [0~1,0.05])
     /// </summary>
-    [BepInPlugin(Guid, "Mod Switch", "0.7.0")]
+    [BepInPlugin(Guid, "Mod Switch", "0.8.0")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.modswitch";
@@ -418,74 +423,84 @@ namespace PocketLegend.ModSwitch
 
             var container = listContainer;
             var source = CloneSource(title);
-            var scales = new List<float>();
-            var slots = new List<int>();      // 몇 번째 줄에 놓을지 (같은 줄에 두 버튼이 올 수 있음)
-            var places = new List<Place>();
+            var cells = new List<Cell>();
             int slot = 0;
             foreach (var entry in pages[page])
             {
-                ButtonUI row = null;
                 var e = entry;
+                float scale = e.IsOption ? OptionTextScale : ModTextScale;
+                if (e.Step != null)
+                {
+                    // 숫자 옵션 한 줄: [이름 (표시만)] ... [ − ] [값 (표시만)] [ + ]
+                    cells.Add(new Cell(CloneTitleButton(source, e.Label(), () => { }), scale, slot, 0f, 1f, Align.Left, passive: true));
+                    ButtonUI value = CloneTitleButton(source, e.ValueText(), () => { });
+                    Action<int> step = dir =>
+                    {
+                        e.Step(dir); // 설정 파일에 즉시 저장됨
+                        Plugin.Log.LogInfo("모드 관리: " + e.Label() + " = " + e.ValueText());
+                        SetText(value, e.ValueText());
+                    };
+                    cells.Add(new Cell(CloneTitleButton(source, StepText(source, -1), () => step(-1)), scale, slot, StepFrom, StepSpan, Align.Center));
+                    cells.Add(new Cell(value, scale, slot, StepFrom + StepSpan, StepValueSpan, Align.Center, passive: true));
+                    cells.Add(new Cell(CloneTitleButton(source, StepText(source, +1), () => step(+1)), scale, slot, StepFrom + StepSpan + StepValueSpan, StepSpan, Align.Center));
+                    slot++;
+                    continue;
+                }
+                ButtonUI row = null;
                 row = CloneTitleButton(source, e.Label(), () =>
                 {
                     e.Toggle(); // 설정 파일에 즉시 저장됨
                     Plugin.Log.LogInfo("모드 관리: " + e.Label());
                     SetText(row, e.Label());
                 });
-                listRows.Add(row);
-                scales.Add(e.IsOption ? OptionTextScale : ModTextScale);
-                slots.Add(slot++);
-                places.Add(Place.Full);
+                cells.Add(new Cell(row, scale, slot++, 0f, 1f, Align.Left));
             }
             if (PageCount > 1)
             {
                 // 게시판처럼 페이지 줄은 항상 같은 높이: 가장 긴 페이지의 줄 수 + 빈 줄 1칸 아래에 고정
                 slot = pages.Max(p => p.Count) + 1;
                 // [◀ 이전 페이지 |  2 / 3  | 다음 페이지 ▶]  처음/끝에서는 반대쪽 끝으로 넘어감
-                listRows.Add(CloneTitleButton(source, Text.PrevPage, () => ShowPage(page - 1)));
-                scales.Add(ModTextScale); slots.Add(slot); places.Add(Place.NavLeft);
-                listRows.Add(CloneTitleButton(source, $"{page + 1} / {PageCount}", () => { }));
-                scales.Add(ModTextScale); slots.Add(slot); places.Add(Place.NavCenter);
-                listRows.Add(CloneTitleButton(source, Text.NextPage, () => ShowPage(page + 1)));
-                scales.Add(ModTextScale); slots.Add(slot++); places.Add(Place.NavRight);
+                cells.Add(new Cell(CloneTitleButton(source, Text.PrevPage, () => ShowPage(page - 1)), ModTextScale, slot, 0f, NavSideRatio, Align.Left));
+                cells.Add(new Cell(CloneTitleButton(source, $"{page + 1} / {PageCount}", () => { }), ModTextScale, slot,
+                    NavSideRatio, 1f - 2f * NavSideRatio, Align.Center, passive: true));
+                cells.Add(new Cell(CloneTitleButton(source, Text.NextPage, () => ShowPage(page + 1)), ModTextScale, slot++,
+                    1f - NavSideRatio, NavSideRatio, Align.Right));
             }
             else slot++; // 모드 목록과 돌아가기 사이 빈 줄
-            listRows.Add(CloneTitleButton(source, Text.Back, CloseList));
-            scales.Add(ModTextScale); slots.Add(slot); places.Add(Place.FullRight);
+            cells.Add(new Cell(CloneTitleButton(source, Text.Back, CloseList), ModTextScale, slot, 0f, 1f, Align.Right));
 
-            for (int i = 0; i < listRows.Count; i++)
+            foreach (var cell in cells)
             {
-                var rt = (RectTransform)listRows[i].transform;
+                listRows.Add(cell.Button);
+                var rt = (RectTransform)cell.Button.transform;
                 rt.SetParent(container, false);
-                // 줄 안에서 차지하는 구간 (왼쪽 끝 비율, 폭 비율)
-                float from = 0f, span = 1f;
-                if (places[i] == Place.NavLeft) span = NavSideRatio;
-                else if (places[i] == Place.NavCenter) { from = NavSideRatio; span = 1f - 2f * NavSideRatio; }
-                else if (places[i] == Place.NavRight) { from = 1f - NavSideRatio; span = NavSideRatio; }
-                float width = listWidth * span;
+                // 줄 안에서 차지하는 구간 (왼쪽 끝 비율 From, 폭 비율 Span)
+                float width = listWidth * cell.Span;
                 // 목록 전체 폭의 왼쪽 끝을 기준으로 계산 (pivot 이 가운데가 아니어도 맞도록)
                 float left = listTop.x - rt.pivot.x * listWidth;
-                float x = left + listWidth * from + rt.pivot.x * width;
-                rt.anchoredPosition = new Vector2(x, listTop.y - listStep * slots[i]);
+                float x = left + listWidth * cell.From + rt.pivot.x * width;
+                rt.anchoredPosition = new Vector2(x, listTop.y - listStep * cell.Slot);
                 // 촘촘하게 쌓은 만큼 클릭 영역 높이도 줄여서 위아래 줄과 겹치지 않게, 폭은 두 열이 들어가게 넓힘
                 if (Mathf.Approximately(rt.anchorMin.x, rt.anchorMax.x) && Mathf.Approximately(rt.anchorMin.y, rt.anchorMax.y))
                     rt.sizeDelta = new Vector2(width, Mathf.Min(rt.sizeDelta.y, listStep));
-                FitText(listRows[i], scales[i]);
-                // 모드 줄·이전은 왼쪽, 페이지 번호는 가운데, 다음·돌아가기는 오른쪽 정렬
-                var align = places[i] == Place.NavRight || places[i] == Place.FullRight ? TMPro.TextAlignmentOptions.MidlineRight
-                    : places[i] == Place.NavCenter ? TMPro.TextAlignmentOptions.Midline
+                FitText(cell.Button, cell.Scale);
+                var align = cell.Align == Align.Right ? TMPro.TextAlignmentOptions.MidlineRight
+                    : cell.Align == Align.Center ? TMPro.TextAlignmentOptions.Midline
                     : TMPro.TextAlignmentOptions.MidlineLeft;
-                foreach (var tmp in listRows[i].GetComponentsInChildren<TMPro.TMP_Text>(true))
+                foreach (var tmp in cell.Button.GetComponentsInChildren<TMPro.TMP_Text>(true))
                     tmp.alignment = align;
-                // 페이지 번호는 표시만: 마우스가 반응하지 않게
-                if (places[i] == Place.NavCenter)
-                    foreach (var g in listRows[i].GetComponentsInChildren<UnityEngine.UI.Graphic>(true))
+                // 표시만 하는 칸(페이지 번호, 숫자 옵션의 이름·값): 마우스가 반응하지 않게
+                if (cell.Passive)
+                    foreach (var g in cell.Button.GetComponentsInChildren<UnityEngine.UI.Graphic>(true))
                         g.raycastTarget = false;
             }
+            // 이름 칸은 줄 전체 폭이라 [ − ] [ + ] 아래에 깔림 → 버튼들이 위에 그려지고 클릭되도록 맨 뒤로 보냄
+            foreach (var cell in cells)
+                if (!cell.Passive) cell.Button.transform.SetAsLastSibling();
 
-            // 키보드 이동 대상을 목록 버튼으로 교체
-            var rowSels = listRows.Where((r, i) => places[i] != Place.NavCenter) // 페이지 번호는 키보드로 건너뜀
-                .Select(r => r.GetComponent<MenualSelectionUI>()).Where(s => s != null).ToList();
+            // 키보드 이동 대상을 목록 버튼으로 교체 (표시만 하는 칸은 건너뜀, 위→아래·왼쪽→오른쪽 순)
+            var rowSels = cells.Where(c => !c.Passive)
+                .Select(c => c.Button.GetComponent<MenualSelectionUI>()).Where(sel => sel != null).ToList();
             ActiveSelectionsProp.SetValue(title, rowSels);
             if (keyboard && rowSels.Count > 0) rowSels[0].Enter();
         }
@@ -527,7 +542,36 @@ namespace PocketLegend.ModSwitch
         private const string ValueColumn = "<pos=74%>";
         private const string OptionIndent = "<indent=5%>";
         private const float ListMinWidth = 760f;
-        private enum Place { Full, NavLeft, NavCenter, NavRight, FullRight }
+        private enum Align { Left, Center, Right }
+
+        /// <summary>목록 한 줄 안의 한 칸 (버튼 하나). 한 줄에 여러 칸이 올 수 있음 (페이지 줄, 숫자 옵션 줄)</summary>
+        private class Cell
+        {
+            public readonly ButtonUI Button;
+            public readonly float Scale, From, Span;
+            public readonly int Slot;
+            public readonly Align Align;
+            public readonly bool Passive;  // 표시만 (클릭·키보드 대상 아님)
+
+            public Cell(ButtonUI button, float scale, int slot, float from, float span, Align align, bool passive = false)
+            {
+                Button = button; Scale = scale; Slot = slot; From = from; Span = span; Align = align; Passive = passive;
+            }
+        }
+
+        // 숫자 옵션 줄: 값 열(74%)부터 [ − ] | 값 | [ + ]  (값 칸은 "25%" 같은 글자가 들어가게 조금 넓게)
+        private const float StepFrom = 0.74f;
+        private const float StepSpan = 0.08f;
+        private const float StepValueSpan = 0.10f;
+
+        /// <summary>"[ − ]" / "[ + ]". 게임 글꼴에 빼기 기호(U+2212)가 없으면 '-'</summary>
+        private static string StepText(ButtonUI source, int dir)
+        {
+            if (dir > 0) return "[ + ]";
+            var tmp = source.GetComponentInChildren<TMPro.TMP_Text>(true);
+            bool has = tmp != null && tmp.font != null && tmp.font.HasCharacter('\u2212', true);
+            return has ? "[ \u2212 ]" : "[ - ]";
+        }
         private const float NavSideRatio = 0.38f;    // 페이지 줄: 이전 38% | 번호 24% | 다음 38%
         private const float ListTopRatio = 0.4f;     // 목록 첫 줄 위치: 화면 위에서 40% (로고 아래)
         private static float listWidth;
@@ -568,6 +612,9 @@ namespace PocketLegend.ModSwitch
             public Func<string> Label;
             public Action Toggle;
             public bool IsOption;
+            // 숫자 옵션: 값만 따로 보여주고 [ − ] / [ + ] 버튼으로 Step(-1 / +1) 호출. null 이면 일반 줄
+            public Func<string> ValueText;
+            public Action<int> Step;
         }
 
         private class ModGroup
@@ -647,8 +694,17 @@ namespace PocketLegend.ModSwitch
 
                 var menuText = type.GetMethod("MenuText", BindingFlags.Public | BindingFlags.Static, null,
                     new[] { typeof(string), typeof(string), typeof(bool) }, null);
-                foreach (var spec in ReadConst(type, "MenuOptions", "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                foreach (var raw in ReadConst(type, "MenuOptions", "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
                 {
+                    // "섹션/키[최소~최대]" : 대괄호가 있으면 메뉴에서 조절할 범위 (설정 파일 범위와 따로)
+                    string spec = raw.Trim();
+                    string range = null;
+                    int open = spec.IndexOf('[');
+                    if (open > 0 && spec.EndsWith("]"))
+                    {
+                        range = spec.Substring(open + 1, spec.Length - open - 2);
+                        spec = spec.Substring(0, open);
+                    }
                     int slash = spec.IndexOf('/');
                     if (slash <= 0) continue;
                     var def = new ConfigDefinition(spec.Substring(0, slash).Trim(), spec.Substring(slash + 1).Trim());
@@ -661,6 +717,18 @@ namespace PocketLegend.ModSwitch
                         try { return menuText?.Invoke(null, new object[] { key, value, Text.IsKorean }) as string; }
                         catch { return null; }
                     };
+                    var stepper = NumberStepper.Create(option, range);
+                    if (stepper != null)
+                    {
+                        group.Rows.Add(new Row
+                        {
+                            Label = () => OptionIndent + "- " + (textOf(null) ?? key),
+                            ValueText = () => OptionValueText(option, textOf),
+                            Step = stepper,
+                            IsOption = true
+                        });
+                        continue;
+                    }
                     group.Rows.Add(new Row
                     {
                         Label = () => OptionIndent + "- " + (textOf(null) ?? key) + ValueColumn + OptionValueText(option, textOf),
@@ -702,6 +770,60 @@ namespace PocketLegend.ModSwitch
             option.BoxedValue = values[(index + 1) % values.Length];
         }
 
+        /// <summary>
+        /// 숫자(int / float) 설정을 메뉴 범위 안에서 간격(기본 1)씩 바꾸는 함수. 숫자가 아니면 null.
+        /// 범위: MenuOptions 의 [최소~최대] 또는 [최소~최대,간격] → 없으면 설정 파일의 AcceptableValueRange → 둘 다 없으면 null(일반 줄).
+        /// 값이 메뉴 범위 밖(설정 파일에서 직접 고친 경우)이면 그대로 보이고, 범위 쪽으로 누르면 끝값으로 들어옴.
+        /// </summary>
+        private static class NumberStepper
+        {
+            public static Action<int> Create(ConfigEntryBase option, string range)
+            {
+                var t = option.SettingType;
+                if (t != typeof(int) && t != typeof(float)) return null;
+                if (!TryRange(option, range, out double min, out double max, out double step)) return null;
+                return dir =>
+                {
+                    double v = Convert.ToDouble(option.BoxedValue);
+                    double next;
+                    if (dir < 0) next = v > max ? max : Math.Max(min, v - step);
+                    else next = v < min ? min : Math.Min(max, v + step);
+                    next = min + Math.Round((next - min) / step) * step; // 소수 간격은 오차가 쌓이지 않게 간격 단위로 맞춤
+                    if (dir < 0 && next > v) next = v; // 이미 최소보다 작으면 더 내리지도 올리지도 않음
+                    if (dir > 0 && next < v) next = v; // 이미 최대보다 크면 그대로
+                    option.BoxedValue = t == typeof(int) ? (object)(int)Math.Round(next) : (float)next;
+                };
+            }
+
+            private static bool TryRange(ConfigEntryBase option, string range, out double min, out double max, out double step)
+            {
+                min = max = 0;
+                step = 1;
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                if (range != null)
+                {
+                    // "최소~최대" 또는 "최소~최대,간격" (예: 0~1,0.05). 간격을 안 쓰면 1
+                    int comma = range.IndexOf(',');
+                    if (comma > 0)
+                    {
+                        if (!double.TryParse(range.Substring(comma + 1).Trim(), System.Globalization.NumberStyles.Float, inv, out step) || step <= 0) return false;
+                        range = range.Substring(0, comma);
+                    }
+                    var parts = range.Split('~');
+                    return parts.Length == 2
+                        && double.TryParse(parts[0].Trim(), System.Globalization.NumberStyles.Float, inv, out min)
+                        && double.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Float, inv, out max)
+                        && min <= max;
+                }
+                var acceptable = option.Description?.AcceptableValues;
+                var type = acceptable?.GetType();
+                if (type == null || !type.IsGenericType || type.GetGenericTypeDefinition() != typeof(AcceptableValueRange<>)) return false;
+                min = Convert.ToDouble(type.GetProperty("MinValue").GetValue(acceptable));
+                max = Convert.ToDouble(type.GetProperty("MaxValue").GetValue(acceptable));
+                return true;
+            }
+        }
+
         private static int CategoryOrder(string category) =>
             category == "UX" ? 0 : category == "UI" ? 1 : category == "BAL" ? 2 : 3;
 
@@ -736,7 +858,7 @@ namespace PocketLegend.ModSwitch
 
         public static string MenuTitle => IsKorean ? "모드 관리" : "Mods";
         public static string Back => IsKorean ? "돌아가기" : "Back";
-        public static string SingleOnly => IsKorean ? "[싱글 전용]" : "[Single only]";
+        public static string SingleOnly => IsKorean ? "[온라인 협동 제외]" : "[No online co-op]";   // 싱글 협동(혼자 모험가 둘)에서는 동작
         /// <summary>문구는 항상 같게. 처음/마지막 페이지에서 누르면 반대쪽 끝으로 넘어감</summary>
         public static string NextPage => IsKorean ? "다음 페이지 ▶" : "Next page ▶";
         public static string PrevPage => IsKorean ? "◀ 이전 페이지" : "◀ Previous page";
