@@ -14,7 +14,6 @@ BepInEx 5 + HarmonyX로 게임 파일을 바꾸지 않고 실행 중에 기능�
 
 | 분류 | 모드 | 목표 | 기능 | 사용법 |
 |---|---|---|---|---|
-| UX | **Hand Peek Fix**<br>손패 엿보기 보정 | 공식 손패 엿보기를 흔들림 없이 | 선택 창을 접은 채 손패에 마우스를 올릴 때 카드가 커졌다 작아졌다 반복하는 문제 보정 (개발사 수정 전까지 임시) | 자동 적용 |
 | UX | **Inventory Fit**<br>인벤토리 맞춤 | 커진 인벤토리에 가려진 유물·캐릭터 보기 | 전투 인벤토리를 반투명하게, 클릭은 통과 | 전투 중 **Alt**. 누르고 있는 동안 / 누를 때마다 전환은 '나의 인벤토리' 화면 버튼으로 선택 |
 | UI | **Item Type Count**<br>유형별 개수 | 덱 구성을 한눈에 파악 | '아이템' 아이콘 아래 무기/방어구/스킬/귀속 2x2 표 + 총 개수 동그라미 | 자동 표시 |
 | UI | **Total InvenInfo**<br>인벤토리 합계 | 현재 배치의 화력·방어 파악 | 사용 가능한 아이템 기준 총/최대 피해·방어, 고고 마력, 스택 일월경·빈칸 | 전투 중 자동 표시. 위치(인벤토리 아래 / 머리 위)와 표시 줄은 모드 관리에서 |
@@ -24,7 +23,7 @@ BepInEx 5 + HarmonyX로 게임 파일을 바꾸지 않고 실행 중에 기능�
 | 공통 | **Mod Switch**<br>모드 관리 | 게임 안에서 모드 켜고 끄기 | 타이틀 메뉴에서 모드별 ON/OFF와 세부 옵션, 한국어/영어 | 타이틀 화면 오른쪽 아래 **모드 관리** → 줄 클릭 |
 
 - **UX** 조작 편의 / **UI** 정보 표시 / **BAL** 밸런스 변경
-- BAL 모드는 **싱글 전용**입니다. 협동 플레이에서는 골드와 강화석을 일행이 함께 쓰기 때문에, 협동 중에는 자동으로 적용되지 않습니다.
+- BAL 모드는 **온라인 협동 제외**입니다. 온라인 협동에서는 골드와 강화석을 일행이 함께 쓰기 때문에 자동으로 적용되지 않습니다. 혼자 하는 싱글 협동(모험가 둘)에서는 적용됩니다.
 
 ## 공식 채택된 모드 (Upstreamed)
 
@@ -36,6 +35,8 @@ BepInEx 5 + HarmonyX로 게임 파일을 바꾸지 않고 실행 중에 기능�
 | **Always Show Item Info**<br>우클릭 상세보기 | 선택 창, 이벤트 선택지의 아이템 이름에서도 우클릭 상세보기 | 선택 창, 상점, 덱, 아이템 이름 툴팁에서 우클릭 상세보기 |
 | **Peek Hand Info**<br>손패 엿보기 | '꺼낼 아이템을 선택하세요' 창을 접었을 때 손패 정보 표시 | 같은 상황에서 손패 엿보기 |
 | **Show Card Shortcut**<br>단축키 표시 | 손패 위 숫자 1~0, 턴 종료 버튼 위 손패 수 / 10 | 옵션 '손패 단축키 표시' + 턴 종료 위 손패 수 / 10 |
+
+> **Hand Peek Fix**(손패 엿보기 보정)도 **2026-12-26 게임 업데이트(빌드 27647331)**에서 개발사가 같은 문제를 고쳐서 빼고 [`99_Upstreamed/`](99_Upstreamed/)에 보관합니다. v0.0.2를 설치했다면 `PocketLegend.HandPeekFix.dll`도 지워 주세요.
 
 > 이전 버전(v0.0.1)을 설치했다면 이 4개 DLL을 `BepInEx\plugins`에서 지워 주세요. 공식 기능과 함께 켜 두면 손패 카드가 커졌다 작아졌다를 반복하는 충돌이 생깁니다.
 
@@ -88,7 +89,7 @@ BepInEx 5 + HarmonyX로 게임 파일을 바꾸지 않고 실행 중에 기능�
   ```csharp
   public const string ModCategory = "UI";             // UX / UI / BAL
   public const string NameKo = "인벤토리 합계";          // 한국어 이름
-  public const bool SingleOnly = false;               // true 면 협동 플레이 중 자동 비적용 + [싱글 전용] 표시
+  public const bool SingleOnly = false;               // true 면 온라인 협동 중 자동 비적용 + [온라인 협동 제외] 표시 (싱글 협동은 적용)
   public const string MenuOptions = "Display/Position;Display/ShowMaxRow";  // 모드 관리에 보일 세부 옵션
   public static string MenuText(string key, string value, bool korean) { ... } // 옵션 표시 문구
   ```
@@ -119,7 +120,7 @@ dotnet build ModSwitch\ModSwitch.csproj -c Release -p:ModDev=true     # 개발�
 ```
 ModSource/
 ├─ <모드 이름>/Plugin.cs, <모드 이름>.csproj   모드 7개 + ModSwitch(모드 관리)
-├─ 99_Upstreamed/<모드 이름>/                  공식 채택된 모드 4개 (배포 제외, -p:Deploy=true 일 때만 plugins 로 복사)
+├─ 99_Upstreamed/<모드 이름>/                  공식 채택·개발사 수정으로 뺀 모드 (배포 제외, -p:Deploy=true 일 때만 plugins 로 복사)
 ├─ tools/Package.ps1                          배포 zip 생성
 ├─ tools/Preview-SteamGuide.ps1               스팀 가이드 미리보기
 └─ docs/                                      스팀 가이드 초안, 이미지
