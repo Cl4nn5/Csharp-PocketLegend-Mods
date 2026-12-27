@@ -1,4 +1,6 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -16,8 +18,11 @@ namespace PocketLegend.InventoryFit
     ///
     /// 0.2.0: 자동 축소(사이즈 조절)와 "유물 위 자동 반투명"은 사용자 결정으로 보류 → 코드에서 삭제.
     ///        (0.1.0 코드는 커밋 전이라 별도 사본으로 보관)
+    /// 0.3.0: Alt = "전투 화면 확인 모드". 인벤토리만이 아니라 전투 화면의 UI 전체(손패, 인벤토리, 유물 줄, 버튼,
+    ///        상단 정보, 그 안에 붙은 모드 표시)를 반투명하게 하고, 캐릭터·적(체력바/방어도/버프/공격 의도 포함)만 그대로 둔다.
+    ///        반투명 정도(PeekAlpha)를 모드 관리에서 −/+ 로 조절 (5%씩).
     /// </summary>
-    [BepInPlugin(Guid, "Inventory Fit", "0.2.0")]
+    [BepInPlugin(Guid, "Inventory Fit", "0.4.1")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.inventoryfit";
@@ -25,7 +30,7 @@ namespace PocketLegend.InventoryFit
         public const string ModCategory = "UX";
         public const string NameKo = "인벤토리 맞춤";
         public const bool SingleOnly = false;
-        public const string MenuOptions = "Options/PeekMode";
+        public const string MenuOptions = "Options/PeekMode;Options/PeekAlpha[0~1,0.05];Guide/ShowGuide";
 
         public const string ModeHold = "Hold";
         public const string ModeToggle = "Toggle";
@@ -42,12 +47,12 @@ namespace PocketLegend.InventoryFit
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "모드 사용 여부 (타이틀 화면의 모드 관리에서도 변경 가능)");
-            PeekKey = Config.Bind("Options", "PeekKey", new KeyboardShortcut(KeyCode.LeftAlt), "전투 인벤토리를 반투명하게 하는 키");
+            PeekKey = Config.Bind("Options", "PeekKey", new KeyboardShortcut(KeyCode.LeftAlt), "전투 화면 확인 모드 키 (캐릭터·적만 남기고 나머지 UI 반투명)");
             PeekMode = Config.Bind("Options", "PeekMode", ModeHold, new ConfigDescription(
                 "Hold = 누르고 있는 동안만 반투명 / Toggle = 누를 때마다 반투명 ↔ 원래대로 ('나의 인벤토리' 화면 버튼으로도 변경 가능)",
                 new AcceptableValueList<string>(ModeHold, ModeToggle)));
-            PeekAlpha = Config.Bind("Options", "PeekAlpha", 0.25f, new ConfigDescription("반투명일 때 불투명도", new AcceptableValueRange<float>(0f, 1f)));
-            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "'나의 인벤토리' 화면에 사용법 안내와 방식 버튼 표시");
+            PeekAlpha = Config.Bind("Options", "PeekAlpha", 0.25f, new ConfigDescription("확인 모드일 때 UI 불투명도 (0 = 안 보임, 1 = 그대로). 모드 관리에서 5%씩 조절", new AcceptableValueRange<float>(0f, 1f)));
+            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "'나의 인벤토리' 화면에 사용법 안내와 방식 버튼, 전투 화면 왼쪽 아래에 'Alt: 화면 확인' 한 줄 표시");
             GuideOffset = Config.Bind("Guide", "ExtraOffset", Vector2.zero, "안내 위치 추가 이동값 (px)");
             gameObject.AddComponent<Peeker>();
         }
@@ -55,9 +60,24 @@ namespace PocketLegend.InventoryFit
         /// <summary>모드 관리의 세부 옵션 줄에 보일 문구 (value 가 null 이면 항목 이름)</summary>
         public static string MenuText(string key, string value, bool korean)
         {
+            if (key == "PeekAlpha")
+            {
+                if (value == null) return korean ? "확인 모드 불투명도" : "Check mode opacity";
+                return float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var a)
+                    || float.TryParse(value, out a) ? Mathf.RoundToInt(a * 100f) + "%" : null;
+            }
+            if (key == "ShowGuide") return value == null ? (korean ? "사용법 안내" : "Usage hint") : null;
             if (key != "PeekMode") return null;
             if (value == null) return korean ? "Alt 동작" : "Alt mode";
             return ModeText(value, korean);
+        }
+
+        private static string BattleText()
+        {
+            string key = PeekKey.Value.MainKey.ToString().Replace("Left", "").Replace("Right", "");
+            bool ko = false;
+            try { ko = Option.Instance?.languageKey == "KOR"; } catch { }
+            return ko ? key + ": 화면 확인" : key + ": Peek battlefield";
         }
 
         internal static string ModeText(string mode, bool korean) => mode == ModeToggle
@@ -88,6 +108,8 @@ namespace PocketLegend.InventoryFit
         private PlayerInventoryUI attached;
         private void Update()
         {
+            try { BattleHint.Update("ModHint_1_InventoryFit", 1, Enabled.Value && ShowGuide.Value, BattleText); }
+            catch (Exception e) { Log.LogError(e); }
             var ui = Getable.Get<PlayerInventoryUI>();
             if (ui == null || ui == attached) return;
             attached = ui;
@@ -96,15 +118,126 @@ namespace PocketLegend.InventoryFit
         }
     }
 
-    /// <summary>Alt 키 상태에 따라 전투 인벤토리를 반투명하게</summary>
+    /// <summary>
+    /// 전투 화면 왼쪽 아래 게임 조작 안내(BattleUI.guideDefaultKeyUI, "잡기 / 사용") 바로 위에 한 줄.
+    /// 여러 모드의 줄은 이름(ModHint_순번_모드)의 순번대로 아래에서 위로 쌓임.
+    /// 게임 UI 는 옮기지 않고(레이아웃 무시), 인벤토리와 겹치면 숨김. 게임 안내와 같은 글꼴·색
+    /// </summary>
+    internal static class BattleHint
+    {
+        private static readonly Vector3[] corners = new Vector3[4];
+        private static float timer;
+
+        public static void Update(string name, int slot, bool want, Func<string> text)
+        {
+            timer -= Time.unscaledDeltaTime;
+            if (timer > 0f) return;
+            timer = 0.2f;
+            var battle = Getable.Get<BattleUI>();
+            var guide = battle != null ? battle.guideDefaultKeyUI : null;
+            if (guide == null || guide.parent == null) return;
+            var parent = (RectTransform)guide.parent;
+            var label = parent.Find(name)?.GetComponent<TextMeshProUGUI>();
+            if (!want || !guide.gameObject.activeInHierarchy)
+            {
+                if (label != null && label.gameObject.activeSelf) label.gameObject.SetActive(false);
+                return;
+            }
+            var sample = guide.GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t => t.font != null);
+            if (sample == null) return;
+            if (label == null) label = Create(parent, name, sample);
+            label.fontSizeMax = sample.fontSize * 0.8f;
+            label.text = text();
+            // 게임 안내의 위쪽 왼쪽 (부모 기준)
+            // 실제로 그려진 글자 범위 기준 (게임 안내 글자는 칸 밖으로 넘쳐 그려짐)
+            float top = float.MinValue, left = float.MaxValue;
+            foreach (var t in guide.GetComponentsInChildren<TMP_Text>(false))
+            {
+                if (t == label) continue;
+                var b = t.textBounds;
+                if (b.size.x <= 0f) continue;
+                Vector2 hi = parent.InverseTransformPoint(t.transform.TransformPoint(b.max));
+                Vector2 lo = parent.InverseTransformPoint(t.transform.TransformPoint(b.min));
+                top = Mathf.Max(top, Mathf.Max(hi.y, lo.y)); left = Mathf.Min(left, Mathf.Min(hi.x, lo.x));
+            }
+            guide.GetWorldCorners(corners);
+            foreach (var w in corners) { Vector2 p = parent.InverseTransformPoint(w); top = Mathf.Max(top, p.y); if (left == float.MaxValue) left = p.x; }
+            float size = sample.fontSize * 0.8f, line = size * 1.2f;   // 게임 안내보다 조금 작게 (모드 안내임을 구분, 인벤토리와 거리 확보)
+            int index = 0;   // 켜져 있는 다른 모드 줄 가운데 순번이 더 작은 것의 개수
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                var c = parent.GetChild(i);
+                if (c == label.transform || !c.gameObject.activeSelf || !c.name.StartsWith("ModHint_")) continue;
+                var parts = c.name.Split('_');
+                if (parts.Length > 1 && int.TryParse(parts[1], out var other) && other < slot) index++;
+            }
+            var rt = label.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.sizeDelta = new Vector2(340f, line);
+            rt.localPosition = new Vector3(left, top + 4f + index * line, 0f);
+            // 인벤토리와 겹치면 숨김 (가리지 않기)
+            bool overlap = false;
+            var inv = Getable.Get<InventoryBattleUI>();
+            if (inv != null && inv.inventoryUI != null)
+                {
+                var r = WorldRect(rt);
+                float m = r.height * 0.25f;   // 테두리에 붙지 않게 여유
+                overlap = Rect.MinMaxRect(r.xMin, r.yMin, r.xMax, r.yMax + m).Overlaps(WorldRect((RectTransform)inv.inventoryUI.transform));
+            }
+            if (label.gameObject.activeSelf == overlap) label.gameObject.SetActive(!overlap);
+        }
+
+        private static Rect WorldRect(RectTransform rt)
+        {
+            rt.GetWorldCorners(corners);
+            float x0 = Mathf.Min(corners[0].x, corners[2].x), x1 = Mathf.Max(corners[0].x, corners[2].x);
+            float y0 = Mathf.Min(corners[0].y, corners[2].y), y1 = Mathf.Max(corners[0].y, corners[2].y);
+            return Rect.MinMaxRect(x0, y0, x1, y1);
+        }
+
+        private static TextMeshProUGUI Create(RectTransform parent, string name, TMP_Text sample)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI), typeof(LayoutElement));
+            go.GetComponent<LayoutElement>().ignoreLayout = true;
+            go.transform.SetParent(parent, false);
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = sample.font;
+            t.fontSharedMaterial = sample.fontSharedMaterial;
+            t.spriteAsset = sample.spriteAsset;
+            t.fontSize = sample.fontSize;
+            t.enableAutoSizing = true;
+            t.fontSizeMin = Mathf.Max(10f, sample.fontSize * 0.6f);
+            t.fontSizeMax = sample.fontSize;
+            t.overflowMode = TextOverflowModes.Ellipsis;
+            t.enableWordWrapping = false;
+            t.alignment = TextAlignmentOptions.BottomLeft;
+            t.color = sample.color;
+            t.raycastTarget = false;
+            return t;
+        }
+    }
+
+    /// <summary>
+    /// Alt 키 상태에 따라 "전투 화면 확인 모드": 전투 화면의 UI 를 반투명하게 (캐릭터·적은 그대로).
+    ///  - 반투명 대상(루트): BattleUI(손패·인벤토리·턴 종료 등 버튼, 그 안의 모드 표시), InventoryBattleUI,
+    ///    ResourceUI(상단 정보, ItemCount 표시 포함), PlayerRelicUI(유물 줄, RelicValue 숫자 포함), HandUI(손패)
+    ///  - 남기는 것: BattleCanvasUI(내 캐릭터, 적, 체력바/방어도, 버프, 공격 의도와 수치).
+    ///    루트 안에 BattleCanvasUI 가 들어 있으면 그 길만 피해서 나머지 형제들만 반투명하게 함
+    /// </summary>
     internal class Peeker : MonoBehaviour
     {
-        private InventoryUI target;
-        private CanvasGroup group;
-        private bool groupAdded;
-        private float originalAlpha = 1f;
-        private bool originalRaycast = true;
+        private class Faded
+        {
+            public CanvasGroup Group;
+            public bool Added;
+            public float Alpha;
+            public bool Raycast;
+        }
+
+        private readonly List<Faded> faded = new List<Faded>();
         private bool peeking;
+        private float appliedAlpha = -1f;
 
         private bool toggled;  // Toggle 방식에서 현재 켜져 있는지
         private bool armed;    // Toggle 방식: 키를 누른 뒤 다른 키 없이 뗐는지 확인용
@@ -115,12 +248,14 @@ namespace PocketLegend.InventoryFit
             catch (Exception e)
             {
                 Plugin.Log.LogError(e);
+                Restore();
                 enabled = false; // 매 프레임 오류가 쌓이지 않게 이 기능만 멈춤
             }
         }
 
         private void Tick()
         {
+            // 전투 화면에서만 (지도/상점 등에서는 동작하지 않음)
             var battle = Getable.Get<InventoryBattleUI>();
             var inv = battle != null && battle.isActiveAndEnabled ? battle.inventoryUI : null;
             if (!Plugin.Enabled.Value || inv == null || !inv.gameObject.activeInHierarchy)
@@ -130,17 +265,14 @@ namespace PocketLegend.InventoryFit
                 armed = false;
                 return;
             }
-            if (inv != target)
-            {
-                Restore();
-                target = inv;
-            }
 
             bool on;
             if (Plugin.IsToggle)
             {
                 var key = Plugin.PeekKey.Value.MainKey;
-                if (Input.GetKeyDown(key)) armed = true;
+                bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);   // Ctrl+Alt 는 유물 강제 보기(RelicPeek) 몫
+                if (Input.GetKeyDown(key)) armed = !ctrl;
+                else if (armed && ctrl) armed = false;
                 else if (armed && Input.anyKeyDown) armed = false; // Alt+Tab 처럼 다른 키와 같이 누른 경우는 전환하지 않음
                 if (Input.GetKeyUp(key))
                 {
@@ -156,35 +288,69 @@ namespace PocketLegend.InventoryFit
             }
 
             // 아이템을 드래그하는 동안에는 원래대로 (놓을 자리가 잘 보이게)
-            Apply(on && PickUI.Current == null);
+            bool want = on && PickUI.Current == null;
+            if (want && peeking && !Mathf.Approximately(appliedAlpha, Plugin.PeekAlpha.Value)) Restore(); // 불투명도를 바꾸면 다시 적용
+            if (want == peeking) return;
+            if (want) Apply(battle); else Restore();
         }
 
-        private void Apply(bool want)
+        private void Apply(InventoryBattleUI battle)
         {
-            if (want == peeking) return;
-            peeking = want;
-            if (!want) { Restore(); return; }
+            peeking = true;
+            appliedAlpha = Plugin.PeekAlpha.Value;
+            var keep = Getable.Get<BattleCanvasUI>()?.transform;
 
-            group = target.GetComponent<CanvasGroup>();
-            groupAdded = group == null;
-            if (groupAdded) group = target.gameObject.AddComponent<CanvasGroup>();
-            originalAlpha = group.alpha;
-            originalRaycast = group.blocksRaycasts;
-            group.alpha = originalAlpha * Plugin.PeekAlpha.Value;
-            group.blocksRaycasts = false; // 마우스가 인벤토리를 통과해서 아래 유물/캐릭터에 닿게
+            var roots = new List<Transform>();
+            AddRoot(roots, battle.battleUI != null ? battle.battleUI.transform : null);
+            AddRoot(roots, battle.transform);
+            AddRoot(roots, Getable.Get<ResourceUI>()?.transform);
+            AddRoot(roots, Getable.Get<PlayerRelicUI>()?.transform);
+            AddRoot(roots, FindObjectOfType<HandUI>()?.transform); // 손패 (BattleUI 밖에 있는 경우 대비)
+            // 다른 루트 안에 들어 있는 루트는 빼기 (CanvasGroup 투명도는 부모와 곱해져서 두 번 흐려짐)
+            roots = roots.Where(r => !roots.Any(o => o != r && r.IsChildOf(o))).ToList();
+
+            foreach (var root in roots) FadeAvoiding(root, keep);
+        }
+
+        private static void AddRoot(List<Transform> roots, Transform t)
+        {
+            if (t != null && t.gameObject.activeInHierarchy && !roots.Contains(t)) roots.Add(t);
+        }
+
+        /// <summary>root 를 반투명하게. 단 keep(캐릭터·적 화면)이 안에 있으면 keep 으로 가는 길은 건너뛰고 나머지만</summary>
+        private void FadeAvoiding(Transform root, Transform keep)
+        {
+            if (keep != null && root == keep) return;
+            if (keep != null && keep.IsChildOf(root))
+            {
+                for (int i = 0; i < root.childCount; i++) FadeAvoiding(root.GetChild(i), keep);
+                return;
+            }
+            if (!root.gameObject.activeSelf) return;
+            var group = root.GetComponent<CanvasGroup>();
+            var entry = new Faded { Group = group, Added = group == null };
+            if (entry.Added) entry.Group = group = root.gameObject.AddComponent<CanvasGroup>();
+            entry.Alpha = group.alpha;
+            entry.Raycast = group.blocksRaycasts;
+            group.alpha = entry.Alpha * appliedAlpha;
+            group.blocksRaycasts = false; // 마우스가 통과해서 아래 캐릭터·버프·공격 의도에 닿게 (설명창 보기)
+            faded.Add(entry);
         }
 
         private void Restore()
         {
             peeking = false;
-            if (group == null) return;
-            if (groupAdded) Destroy(group);
-            else
+            foreach (var entry in faded)
             {
-                group.alpha = originalAlpha;
-                group.blocksRaycasts = originalRaycast;
+                if (entry.Group == null) continue;
+                if (entry.Added) Destroy(entry.Group);
+                else
+                {
+                    entry.Group.alpha = entry.Alpha;
+                    entry.Group.blocksRaycasts = entry.Raycast;
+                }
             }
-            group = null;
+            faded.Clear();
         }
     }
 
@@ -296,10 +462,10 @@ namespace PocketLegend.InventoryFit
                 lastKey = key;
                 string k = $"<color=#FFD27F><b>{Plugin.KeyName}</b></color>";
                 text.text = Plugin.IsToggle
-                    ? (ko ? $"{k} 키를 누를 때마다 전투 인벤토리가 투명 / 원래대로 바뀝니다.\n(투명할 때는 가려진 유물·캐릭터를 볼 수 있고, 클릭이 인벤토리를 통과합니다)"
-                          : $"Press {k} to switch the battle inventory see-through on / off.\n(While see-through, you can see and click what is behind it)")
-                    : (ko ? $"{k} 키를 누르고 있는 동안 전투 인벤토리가 투명해집니다.\n(가려진 유물·캐릭터를 볼 수 있고, 클릭이 인벤토리를 통과합니다)"
-                          : $"Hold {k} to make the battle inventory see-through.\n(You can see and click what is behind it)");
+                    ? (ko ? $"{k} 키를 누를 때마다 전투 화면 확인 모드가 켜짐 / 꺼짐.\n(캐릭터·적만 남기고 손패·인벤토리·유물 등 UI 가 반투명해지며, 클릭이 통과합니다)"
+                          : $"Press {k} to switch battle check mode on / off.\n(Everything but characters and enemies becomes see-through, and clicks pass through)")
+                    : (ko ? $"{k} 키를 누르고 있는 동안 전투 화면 확인 모드.\n(캐릭터·적만 남기고 손패·인벤토리·유물 등 UI 가 반투명해지며, 클릭이 통과합니다)"
+                          : $"Hold {k} for battle check mode.\n(Everything but characters and enemies becomes see-through, and clicks pass through)");
                 buttonText.text = (ko ? "방식 : " : "Mode : ") + Plugin.ModeText(Plugin.PeekMode.Value, ko);
             }
             Reposition();

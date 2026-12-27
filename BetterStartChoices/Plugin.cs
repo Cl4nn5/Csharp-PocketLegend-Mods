@@ -27,7 +27,7 @@ namespace PocketLegend.BetterStartChoices
         // 모드 관리(Mod Switch)가 리플렉션으로 읽는 표시 정보: 분류(UX=조작 편의, UI=정보 표시, BAL=밸런스 변경) / 한국어 이름 / 협동 플레이 미적용
         public const string ModCategory = "BAL";
         public const string NameKo = "시작 선택지 강화";
-        // 협동 플레이 중에는 자동으로 적용되지 않음 (모드 관리에 [싱글 전용] 표시).
+        // 협동 플레이 중에는 자동으로 적용되지 않음 (모드 관리에 [온라인 협동 제외] 표시, 싱글 협동은 적용).
         // 밸런스에 영향을 주므로 배포판에서는 차단 (0.1.0 에서는 협동에서도 동작을 확인하려고 false 였음).
         // 개발사 동의를 받으면 false 로 바꿔 협동에서도 허용할 수 있다.
         public const bool SingleOnly = true;
@@ -41,7 +41,7 @@ namespace PocketLegend.BetterStartChoices
         // const 를 직접 if 에 쓰면 "도달할 수 없는 코드" 경고가 나서 static 필드로 한 번 옮겨 씀
         private static readonly bool BlockInCoop = SingleOnly;
 
-        /// <summary>지금 이 모드를 적용해도 되는지 (꺼져 있거나, 싱글 전용인데 협동 플레이 중이면 false)</summary>
+        /// <summary>지금 이 모드를 적용해도 되는지 (꺼져 있거나, 온라인 협동 중이면 false)</summary>
         internal static bool Active => Enabled.Value && !(BlockInCoop && Coop.IsRun);
 
         private void Awake()

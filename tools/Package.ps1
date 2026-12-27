@@ -25,7 +25,7 @@
 #>
 param(
     [string]$BepInExVersion = "5.4.23.6",
-    [string]$GameBuild = "27595169",       # Steam 빌드 번호 (steamapps\appmanifest_3129790.acf 의 buildid)
+    [string]$GameBuild = "27691943",       # Steam 빌드 번호 (steamapps\appmanifest_3129790.acf 의 buildid)
     [switch]$SkipBuild
 )
 
@@ -39,25 +39,36 @@ $Cache    = Join-Path $Root ".cache"
 $Utf8Bom  = New-Object System.Text.UTF8Encoding($true)
 
 # ── 모드 목록 (폴더명 → 설명). 새 모드를 만들면 여기에 한 줄 추가 ──────────────────
-#    분류(UX / UI / BAL), 한국어 이름, 싱글 전용 여부는 각 Plugin.cs 의 상수(ModCategory, NameKo, SingleOnly)에서 자동으로 읽음
+#    분류(UX / UI / BAL), 한국어 이름, 온라인 협동 제외 여부는 각 Plugin.cs 의 상수(ModCategory, NameKo, SingleOnly)에서 자동으로 읽음
 $Mods = [ordered]@{
-    # (공식 게임에 채택된 ItemSort, AlwaysShowItemInfo, PeekHandInfo, ShowCardShortcut 은 99_Upstreamed 에 보관, 배포 제외)
+    # (공식 게임에 채택된 ItemSort, AlwaysShowItemInfo, PeekHandInfo, ShowCardShortcut, 그리고 게임 업데이트 27647331 에서 개발사가 고친 HandPeekFix 는 99_Upstreamed 에 보관, 배포 제외)
     # UX: 조작 편의
-    "HandPeekFix"        = @{ Desc = "공식 '손패 엿보기'(선택 창을 접은 채 손패에 마우스 올리기)에서 카드가 커졌다 작아졌다 반복하는 문제 보정 (개발사 수정 전까지 임시)" }
-    "InventoryFit"       = @{ Desc = "Alt 키로 전투 인벤토리를 반투명하게 해서 가려진 유물·캐릭터 보기 (누르고 있는 동안 / 누를 때마다 전환, '나의 인벤토리' 화면에서 변경)" }
+    "InventoryFit"       = @{ Desc = "Alt 키로 '전투 화면 확인 모드': 캐릭터·적(체력·버프·공격 의도)만 남기고 손패·인벤토리·유물 등 UI 반투명 (누르고 있는 동안 / 누를 때마다 전환, 불투명도는 모드 관리에서 조절). 전투 화면 왼쪽 아래에 'Alt: 화면 확인' 안내" }
+    "BattleRestart"      = @{ Desc = "전투 화면 '턴 재시작' 옆에 '전투 재시작' 버튼: 지금 전투를 첫 턴부터 다시 (싱글·싱글 협동, 온라인 협동 제외)" }
+    "CardRightClick"     = @{ Desc = "손패 카드, 적이 넣는 카드, 보상 줄의 카드를 우클릭하면 카드 상세보기 창. 전투 화면 왼쪽 아래 조작 안내 위에 '우클릭 상세설명' 한 줄" }
+    "CardMark"           = @{ Desc = "Shift+우클릭으로 카드에 잠금(파란 자물쇠)/폐기(빨간 쓰레기통) 표식. 잠금 카드는 삭제 전, 폐기 카드는 강화 전에 확인 창. 표식에 마우스를 올리면 뜻 표시" }
+    "DeckFilter"         = @{ Desc = "'아이템'(덱 보기) 화면에 태그 필터 패널: 준비·환상·내구도 등 키워드로 맞는 카드를 위로, 구분선 아래에 나머지. '가능성'(강화하면 붙는 키워드) 묶음, 패널 이동·크기 조절, Alt로 패널 반투명(전투 화면 확인 모드와 같은 설정), 제목 줄 [－] 버튼으로 패널 접기(필터는 그대로 적용, 제목에 고른 태그 수 표시, [＋]로 다시 펼침). 패널 맨 아래에 사용법 한 줄" }
     # UI: 정보 표시
-    "ItemCount"          = @{ Desc = "오른쪽 위 '아이템' 아이콘 아래에 유형별 보유 수(무기/방어구/스킬/귀속) 2x2 표, 아이콘 오른쪽 아래에 총 보유 개수 동그라미" }
+    "ShopRemovePrice"    = @{ Desc = "상점 '카드 제거' 설명창에 다음 제거 가격 한 줄 (게임 가격 공식·할인 반영)" }
+    "ConditionGlow"      = @{ Desc = "'~이면' 조건이 붙은 카드가 지금 조건을 만족하면 노란 테두리 (전투 손패·인벤토리, '나의 인벤토리' 화면). 마우스를 올리면 '조건 충족' 표시" }
+    "RandomCharacter"    = @{ Desc = "새로하기 캐릭터 선택 화면의 얼굴 줄 끝에 '?' 칸: 해금된 캐릭터 중 하나를 무작위로 고르고 잠금(그 화면에서는 변경 불가, 뒤로가기는 그대로). 싱글 협동은 동료 줄에도 '?' 칸. 싱글·싱글 협동·온라인 협동에서 내 선택에만 적용. 랜덤으로 고른 판은 끝날 때 명성(성장 경험치) ×1.2 (모드 관리에서 끌 수 있음)" }
+    "RelicPeek"          = @{ Desc = "보상 화면(카드 선택·전투 보상)이 유물을 덮을 때 Ctrl+Alt 를 누르고 있는 동안 유물 줄을 맨 위에 또렷하게 보이고 마우스를 올리면 설명도 표시. 가려졌을 때 유물 줄 오른쪽에 'Ctrl+Alt: 유물' 안내" }
+    "AltarProgress"      = @{ Desc = "제단이 나오는 판(시련 7 이상)에서 오른쪽 위에 제단 아이콘. 마우스를 올리면 제단 진행도 4가지(체력·골드·강화석·음식, 제단 화면과 같은 순서)" }
+    "ItemCount"          = @{ Desc = "오른쪽 위 '아이템' 아이콘 아래에 유형별 보유 수(무기/방어구/스킬/귀속) 2x2 표(게임 번역 사용), 아이콘 오른쪽 아래에 총 보유 개수 동그라미" }
+    "EnhanceOrder"       = @{ Desc = "아이템 이름 옆에 강화 순서 표시. 예) 무기[213] = 1회차 강화는 상세설명 강화 목록의 2번째, 2회차는 1번째, 3회차는 3번째 (조건 없는 일반 강화 기준. 이미 한 강화는 실제 결과, 잠재능력 재설정 뒤에는 새 순서, 전투 중에도 같은 순서)" }
+    "ItemProgress"       = @{ Desc = "전투 중 '턴당 N회' 제한이 있는 아이템(도깨비 방망이, 두더지 그물) 오른쪽 아래에 이번 턴 진행도 '1/3'. 마우스를 올리면 설명" }
+    "RelicValue"         = @{ Desc = "유물 아이콘 오른쪽 아래에 현재 값 (설명 괄호 값, 남은 턴, 남은 횟수 중 하나)" }
     "TotalInvenInfo"     = @{ Desc = "전투 인벤토리의 사용 가능한 아이템 기준 총/최대 피해·방어 표, 고고는 마력, 스택은 일월경·빈칸 (위치: 인벤토리 아래 / 캐릭터 머리 위)" }
     # BAL: 밸런스 변경 (협동 플레이 중 자동 비적용)
     "EnhanceCost"        = @{ Desc = "대장간 강화 비용을 등급과 관계없이 강화석 1개로 고정 (설정에서 개수 변경 가능)" }
-    "BetterCardSkip"     = @{ Desc = "전투 승리 보상의 '카드 획득', '인벤토리 조각' 줄에 '보상 넘기기 (+2)' 버튼: 넘기면 골드 2 (설정에서 변경 가능)" }
+    "BetterCardSkip"     = @{ Desc = "전투 승리 보상의 '카드 획득', '인벤토리 조각' 줄에 '넘기기 (+2)' 버튼(게임 번역 사용): 넘기면 골드 2 (모드 관리에서 1~10으로 변경 가능)" }
     "BetterStartChoices" = @{ Desc = "게임 시작 선택지에 '무작위 일반 유물 받기' 추가, 아이템 보상·인벤토리 조각을 희귀 등급으로" }
 }
 # 분류 → zip 이름 / 안내문 제목
 $Groups = [ordered]@{
     "UX"  = @{ Zip = "UX";      Title = "편의 모드 (UX) - 조작을 편하게" }
     "UI"  = @{ Zip = "UI";      Title = "정보 표시 모드 (UI) - 화면에 정보를 더 보여 줌" }
-    "BAL" = @{ Zip = "Balance"; Title = "밸런스 변경 모드 (BAL) - 싱글 전용, 협동 플레이 중에는 자동으로 적용되지 않음" }
+    "BAL" = @{ Zip = "Balance"; Title = "밸런스 변경 모드 (BAL) - 온라인 협동 중에는 자동으로 적용되지 않음 (싱글 협동은 적용)" }
 }
 $Common = "ModSwitch"   # 모든 zip 에 함께 들어가는 공통 모드
 
@@ -138,7 +149,7 @@ function Add-Mod([string]$stage, $info) {
 }
 
 function Get-ModLine($info) {
-    $tag = if ($info.SingleOnly) { " [싱글 전용]" } else { "" }
+    $tag = if ($info.SingleOnly) { " [온라인 협동 제외]" } else { "" }
     "- $($info.Name) v$($info.Version)  (모드 관리: $($info.Menu)$tag)`r`n    $($Mods[$info.Folder].Desc)"
 }
 
@@ -231,7 +242,7 @@ function Get-ModReadmeMarkdown($infos, [string]$date) {
         $inCat = @($infos | Where-Object { $_.Category -eq $cat })
         if (-not $inCat.Count) { continue }
         $lines = $inCat | ForEach-Object {
-            $tag = if ($_.SingleOnly) { " ``[싱글 전용]``" } else { "" }
+            $tag = if ($_.SingleOnly) { " ``[온라인 협동 제외]``" } else { "" }
             "- **$($_.Name)** v$($_.Version) (모드 관리: $($_.Menu)$tag) — $($Mods[$_.Folder].Desc)"
         }
         "## $($Groups[$cat].Title)`r`n" + ($lines -join "`r`n")

@@ -17,7 +17,7 @@ namespace PocketLegend.ItemCount
     ///
     /// 0.2.0: "아이템" 아이콘 오른쪽 아래에 이미지와 겹치게 동그라미 배지 + 총 보유 개수(위 4가지 유형의 합)
     /// </summary>
-    [BepInPlugin(Guid, "Item Type Count", "0.2.2")]
+    [BepInPlugin(Guid, "Item Type Count", "0.2.3")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.itemcount";
@@ -62,13 +62,27 @@ namespace PocketLegend.ItemCount
 
     internal class CountBox : MonoBehaviour
     {
-        private static readonly (ItemType type, string label)[] Cells =
+        // 유형 이름은 게임 번역(ItemType_*_Name)을 그대로 씀 → 게임이 지원하는 모든 언어에 맞춰짐
+        private static readonly (ItemType type, string key, string ko, string en)[] Cells =
         {
-            (ItemType.Weapon, "무기"),
-            (ItemType.Armor, "방어구"),
-            (ItemType.Skill, "스킬"),
-            (ItemType.Binding, "귀속"),
+            (ItemType.Weapon, "ItemType_Weapon_Name", "무기", "Weapon"),
+            (ItemType.Armor, "ItemType_Armor_Name", "방어구", "Armor"),
+            (ItemType.Skill, "ItemType_Skill_Name", "스킬", "Skill"),
+            (ItemType.Binding, "ItemType_Binding_Name", "귀속", "Bound"),
         };
+
+        private static string Label(int i)
+        {
+            try
+            {
+                var text = Option.Instance?.GetMessageText(Cells[i].key);
+                if (!string.IsNullOrWhiteSpace(text) && text != Cells[i].key) return text;
+            }
+            catch { }
+            bool ko;
+            try { ko = Option.Instance?.languageKey == "KOR"; } catch { ko = false; }
+            return ko ? Cells[i].ko : Cells[i].en;
+        }
 
         private const float CellW = 104f, CellH = 34f, Border = 2f, Gap = 6f;
         private static readonly Color BorderColor = new Color(0.85f, 0.75f, 0.55f, 0.9f);
@@ -135,6 +149,10 @@ namespace PocketLegend.ItemCount
                     tmp.fontSharedMaterial = font.font != null ? font.font.material : font.fontSharedMaterial;
                 }
                 tmp.fontSize = 20f;
+                tmp.enableAutoSizing = true;                  // 긴 언어(예: Δεσμευμένο αντικείμενο)는 글자를 줄이고, 그래도 길면 … 로 줄임
+                tmp.fontSizeMin = 11f;
+                tmp.fontSizeMax = 20f;
+                tmp.overflowMode = TextOverflowModes.Ellipsis;
                 tmp.alignment = TextAlignmentOptions.Center;
                 tmp.color = Color.white;
                 tmp.raycastTarget = false;
@@ -175,7 +193,7 @@ namespace PocketLegend.ItemCount
                 total += count;
                 if (count == lastCounts[i]) continue;
                 lastCounts[i] = count;
-                texts[i].text = $"{Cells[i].label} <b>{count}</b>";
+                texts[i].text = $"{Label(i)} <b>{count}</b>";
             }
             // 동그라미 안 숫자 = 표의 4가지 유형 합 (예: 5, 4, 0, 3 → 12)
             if (badgeText != null && total != lastTotal)
