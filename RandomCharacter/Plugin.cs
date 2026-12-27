@@ -20,8 +20,10 @@ namespace PocketLegend.RandomCharacter
     ///  - "?" 칸 = 얼굴 버튼을 복제해 초상을 아주 어둡게 + 가운데 "?" (테두리·크기는 얼굴과 같음). 자동 배치에서 빠져(ignoreLayout) 다른 UI를 밀지 않음
     ///    자리: 마지막 얼굴 오른쪽. 싱글 협동의 '협동 규칙' 패널이 그 자리를 덮으면 마지막 얼굴 위
     ///  - "?" 칸에 마우스를 올리면 "무작위로 고르고 잠근다"는 설명 (화면 안 안내 규칙)
+    ///  - 보상: 주 캐릭터를 "?" 로 고른 판은 판이 끝날 때 받는 명성(성장 경험치, GrowthData.Settle)이 ×1.2 (내 몫만).
+    ///    고른 판은 시드(seedSource)로 기억 (BepInEx/config/pocketlegend.randomcharacter.runs.txt, 최근 50개). 모드 관리에서 끌 수 있음 (RewardBonus)
     /// </summary>
-    [BepInPlugin(Guid, "Random Character", "0.2.0")]
+    [BepInPlugin(Guid, "Random Character", "0.3.0")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.randomcharacter";
@@ -29,14 +31,26 @@ namespace PocketLegend.RandomCharacter
         public const string ModCategory = "UX";
         public const string NameKo = "캐릭터 랜덤 선택";
         public const bool SingleOnly = false;
+        public const string MenuOptions = "Bonus/RewardBonus";
+        public const float BonusRate = 1.2f;
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
+        internal static ConfigEntry<bool> RewardBonus;
+
+        /// <summary>모드 관리의 세부 옵션 줄에 보일 문구 (value 가 null 이면 항목 이름)</summary>
+        public static string MenuText(string key, string value, bool korean)
+        {
+            if (value != null || key != "RewardBonus") return null;
+            return korean ? "랜덤 판 보상 ×1.2" : "Random run reward ×1.2";
+        }
 
         private void Awake()
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "모드 사용 여부 (타이틀 화면의 모드 관리에서도 변경 가능)");
+            RewardBonus = Config.Bind("Bonus", "RewardBonus", true, "주 캐릭터를 랜덤으로 고른 판은 판이 끝날 때 받는 명성(성장 경험치) ×1.2");
+            RandomRuns.Load(System.IO.Path.Combine(Paths.ConfigPath, Guid + ".runs.txt"));
             new Harmony(Guid).PatchAll(typeof(Patches));
         }
 
@@ -73,11 +87,93 @@ namespace PocketLegend.RandomCharacter
         }
 
         // 싱글 협동 동료 줄을 게임이 새로 그릴 때: "?" 칸 만들기·자리 맞추기, 동료 잠금 다시 적용
+        [HarmonyPrefix, HarmonyPatch(typeof(CharacterSelectUI), nameof(CharacterSelectUI.GameStart))]
+        private static void GameStart_Prefix(CharacterSelectUI __instance)
+        {
+            try { RandomRuns.OnGameStart(__instance); }
+            catch (Exception e) { Plugin.Log.LogError(e); }
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(PlayData), MethodType.Constructor, new[] { typeof(CharacterType), typeof(string), typeof(int) })]
+        private static void PlayData_Ctor(PlayData __instance)
+        {
+            try { RandomRuns.OnPlayDataCreated(__instance); }
+            catch (Exception e) { Plugin.Log.LogError(e); }
+        }
+
+        [HarmonyPostfix, HarmonyPatch(typeof(GrowthData), nameof(GrowthData.Settle))]
+        private static void Settle_Postfix()
+        {
+            try { RandomRuns.AfterSettle(); }
+            catch (Exception e) { Plugin.Log.LogError(e); }
+        }
+
         [HarmonyPostfix, HarmonyPatch(typeof(CharacterSelectUI), "RefreshCompanionSelection")]
         private static void RefreshCompanionSelection_Postfix(CharacterSelectUI __instance)
         {
             try { RandomPick.OnCompanionRefreshed(__instance); }
             catch (Exception e) { Plugin.Log.LogError(e); }
+        }
+    }
+
+    /// <summary>주 캐릭터를 "?" 로 고르고 시작한 판의 시드 목록 + 정산 때 명성 ×1.2</summary>
+    internal static class RandomRuns
+    {
+        private const int Keep = 50;
+        private static string file;
+        private static readonly List<string> seeds = new List<string>();
+        private static bool pending;
+        private static CharacterType pendingType;
+
+        public static void Load(string path)
+        {
+            file = path;
+            try { if (System.IO.File.Exists(path)) seeds.AddRange(System.IO.File.ReadAllLines(path).Where(l => l.Trim().Length > 0).Select(l => l.Trim())); }
+            catch (Exception e) { Plugin.Log.LogWarning("랜덤 판 목록 읽기 실패: " + e.Message); }
+        }
+
+        private static void Add(string seed)
+        {
+            if (string.IsNullOrEmpty(seed) || seeds.Contains(seed)) return;
+            seeds.Add(seed);
+            while (seeds.Count > Keep) seeds.RemoveAt(0);
+            try { System.IO.File.WriteAllLines(file, seeds); }
+            catch (Exception e) { Plugin.Log.LogWarning("랜덤 판 목록 저장 실패: " + e.Message); }
+        }
+
+        public static bool IsRandom(string seed) => !string.IsNullOrEmpty(seed) && seeds.Contains(seed);
+
+        /// <summary>시작 버튼을 누른 순간: 주 캐릭터가 "?" 로 잠겨 있으면, 곧 만들어질 판(PlayData)을 기억할 준비</summary>
+        public static void OnGameStart(CharacterSelectUI select)
+        {
+            pending = Plugin.Enabled.Value && RandomPick.Locked && RandomPick.CurrentType(select) is CharacterType t && (pendingType = t) == t;
+        }
+
+        public static void OnPlayDataCreated(PlayData play)
+        {
+            if (!pending || play == null || play.characterType != pendingType) return;
+            pending = false;
+            Add(play.seedSource);
+            Plugin.Log.LogInfo("랜덤 판 기억: " + play.characterType);
+        }
+
+        /// <summary>게임 정산이 끝난 뒤: 이 판이 랜덤 판이면 늘어난 명성을 ×1.2 로 (정산 화면은 afterExp - beforeExp 를 보여 줌)</summary>
+        public static void AfterSettle()
+        {
+            var st = GrowthData.LastSettlement;
+            if (st == null || !Plugin.Enabled.Value || !Plugin.RewardBonus.Value || !IsRandom(st.seed)) return;
+            int gained = st.afterExp - st.beforeExp;
+            int bonus = Mathf.RoundToInt(gained * Plugin.BonusRate) - gained;
+            if (bonus <= 0) return;
+            var exps = AccessTools.Field(typeof(GrowthData), "exps").GetValue(GrowthData.Instance) as Dictionary<CharacterType, int>;
+            if (exps == null) return;
+            exps[st.character] = GrowthData.Instance.GetExp(st.character) + bonus;
+            GrowthData.Save();
+            st.total += bonus;
+            st.afterExp = GrowthData.Instance.GetExp(st.character);
+            seeds.Remove(st.seed);
+            try { System.IO.File.WriteAllLines(file, seeds); } catch { }
+            Plugin.Log.LogInfo($"랜덤 판 보상: 명성 {gained} → {gained + bonus}");
         }
     }
 
@@ -98,6 +194,8 @@ namespace PocketLegend.RandomCharacter
         private static ButtonUI companionSlot;
         private static TextUI companionMark;
         private static readonly System.Random random = new System.Random();
+
+        public static CharacterType? CurrentType(CharacterSelectUI select) => Current(select)?.characterType;
 
         private static readonly AccessTools.FieldRef<CharacterSelectUI, CharacterSelectUI.CharacterGroup> Current =
             AccessTools.FieldRefAccess<CharacterSelectUI, CharacterSelectUI.CharacterGroup>("current");
@@ -141,8 +239,9 @@ namespace PocketLegend.RandomCharacter
             var size = ((RectTransform)source.transform).rect.size;
             mainMark = Mark(go.transform, size, size.y * 0.55f);
             Tooltip(go, () => Ko ? "랜덤 캐릭터" : "Random character",
-                () => Ko ? "해금된 캐릭터 중 하나를 무작위로 고르고 잠급니다.\n잠그면 이 화면에서는 다른 캐릭터로 바꿀 수 없습니다."
-                         : "Picks a random unlocked character and locks it.\nYou can't change the character on this screen afterwards.");
+                () => (Ko ? "해금된 캐릭터 중 하나를 무작위로 고르고 잠급니다.\n잠그면 이 화면에서는 다른 캐릭터로 바꿀 수 없습니다."
+                          : "Picks a random unlocked character and locks it.\nYou can't change the character on this screen afterwards.")
+                      + (Plugin.RewardBonus.Value ? (Ko ? "\n이 판은 끝날 때 보상 ×1.2" : "\nThis run's end reward ×1.2") : ""));
             PlaceMain(select);
             Plugin.Log.LogInfo("'?' 칸 추가 (캐릭터)");
         }
@@ -150,26 +249,40 @@ namespace PocketLegend.RandomCharacter
         private static List<CharacterSelectUI.CharacterGroup> VisibleFaces(CharacterSelectUI select) =>
             select.characters.Where(c => c?.selectButton != null && c.selectButton.gameObject.activeSelf).ToList();
 
-        /// <summary>마지막 얼굴 오른쪽, 얼굴 간격만큼</summary>
-        private static void PlaceMain(CharacterSelectUI select)
+        /// <summary>
+        /// 마지막 얼굴 오른쪽(얼굴 간격만큼) → 막히면 마지막 얼굴 바로 위. 둘 다 다른 패널과 겹치면 false (그동안 칸을 숨김:
+        /// 패널 뒤에 깔린 채로 클릭이 통과되지 않게). 피할 패널: 싱글 협동 규칙, 온라인 협동 '동료'(CoopRoomView), 동료 선택, 시작 옵션
+        /// </summary>
+        private static bool PlaceMain(CharacterSelectUI select)
         {
-            if (mainSlot == null) return;
+            if (mainSlot == null) return false;
             var faces = VisibleFaces(select).Select(c => (RectTransform)c.selectButton.transform).OrderBy(r => r.anchoredPosition.x).ToList();
-            if (faces.Count == 0) return;
+            if (faces.Count == 0) return false;
             var last = faces[faces.Count - 1];
             float step = faces.Count >= 2 ? faces[1].anchoredPosition.x - faces[0].anchoredPosition.x : last.rect.width * 1.5f;
             var rt = (RectTransform)mainSlot.transform;
             rt.anchorMin = last.anchorMin; rt.anchorMax = last.anchorMax; rt.pivot = last.pivot;
             rt.sizeDelta = last.sizeDelta; rt.localScale = last.localScale;
-            var pos = last.anchoredPosition + new Vector2(step, 0f);
-            if (rt.anchoredPosition != pos) rt.anchoredPosition = pos;
-            // 싱글 협동의 '협동 규칙' 패널이 그 자리를 덮으면 마지막 얼굴 바로 위로
-            var rules = select.transform.Find("SingleCoopRules") as RectTransform;
-            if (rules != null && rules.gameObject.activeInHierarchy && Overlaps(rt, rules))
+            var panels = Obstacles(select);
+            foreach (var pos in new[] { last.anchoredPosition + new Vector2(step, 0f), last.anchoredPosition + new Vector2(0f, last.rect.height + 24f) })
             {
-                pos = last.anchoredPosition + new Vector2(0f, last.rect.height + 24f);
                 if (rt.anchoredPosition != pos) rt.anchoredPosition = pos;
+                if (!panels.Any(p => Overlaps(rt, p))) return true;
             }
+            return false;
+        }
+
+        private static readonly Type RoomViewType = AccessTools.TypeByName("CoopRoomView");
+
+        private static List<RectTransform> Obstacles(CharacterSelectUI select)
+        {
+            var list = new List<RectTransform>();
+            void Add(Transform t) { if (t is RectTransform r && r.gameObject.activeInHierarchy && !list.Contains(r)) list.Add(r); }
+            Add(select.transform.Find("SingleCoopRules"));
+            if (RoomViewType != null) foreach (var c in select.GetComponentsInChildren(RoomViewType, false)) Add(c.transform);
+            Add(CompanionPanel(select));
+            if (select.startOptionUI != null) Add(select.startOptionUI.transform);
+            return list;
         }
 
         private static bool Overlaps(RectTransform a, RectTransform b)
@@ -317,12 +430,9 @@ namespace PocketLegend.RandomCharacter
             bool on = Plugin.Enabled.Value && ui.gameObject.activeInHierarchy;
             if (mainSlot != null)
             {
-                if (mainSlot.gameObject.activeSelf != on) mainSlot.gameObject.SetActive(on);
-                if (on)
-                {
-                    SetSlot(mainSlot, mainMark, !(Locked || CoopLocked(ui) || MainCandidates(ui).Count < 2));
-                    PlaceMain(ui);
-                }
+                bool free = on && PlaceMain(ui);
+                if (mainSlot.gameObject.activeSelf != free) mainSlot.gameObject.SetActive(free);
+                if (free) SetSlot(mainSlot, mainMark, !(Locked || CoopLocked(ui) || MainCandidates(ui).Count < 2));
             }
             if (companionSlot != null)
             {
