@@ -14,13 +14,15 @@ namespace PocketLegend.RelicPeek
     /// <summary>
     /// 카드 선택 창처럼 화면을 어둡게 덮는 창이 떠서 왼쪽 위 유물 줄을 볼 수도, 마우스를 올려 설명을 볼 수도 없을 때,
     /// Ctrl+Alt 를 누르고 있는 동안 유물 줄을 그 창 위로 올려 보이게 하고 마우스를 올리면 설명도 뜨게 한다.
-    ///  - 방법: 유물 줄(PlayerRelicUI)에 Canvas(정렬 순서 덮어쓰기) + GraphicRaycaster 를 붙여 두고, 누르는 동안만
-    ///    지금 떠 있는 맨 위 창보다 한 칸 위로 올림 + 완전 불투명(CanvasGroup alpha 1, 위쪽 반투명 무시). 설명창(CommonUI 캔버스)이 그보다 아래면 그동안만 한 칸 더 위로. 떼면 원래대로
-    ///  - 화면 안 안내: 유물 줄이 가려진 동안(유물 위치에서 클릭이 다른 창에 먼저 닿는지로 판단) 유물 줄 바로 아래에 "Ctrl+Alt: 유물" 한 줄.
-    ///    '유물' 은 게임 번역(Collection_Tab_Relic). 모드 관리에서 끌 수 있음 (ShowGuide)
+    ///  - 보상 화면(카드 선택 SelectItemUI / 전투 보상 RewardUI)이 떠 있을 때만 동작
+    ///  - 방법: 누르는 동안만 유물 줄(PlayerRelicUI)에 Canvas(정렬 순서 덮어쓰기) + GraphicRaycaster + CanvasGroup(alpha 1) 를 붙여
+    ///    지금 떠 있는 맨 위 창보다 한 칸 위로 올림. 설명창 캔버스가 그보다 아래면 그동안만 한 칸 더 위로.
+    ///    떼면 붙인 것을 모두 없앰 (남겨 두면 평소에 유물에 마우스가 닿지 않아 설명이 안 뜸)
+    ///  - 화면 안 안내: 보상 화면에서 유물 줄이 가려진 동안 유물 줄 오른쪽 옆에 "Ctrl+Alt: 유물" 한 줄
+    ///    (유물 아래는 설명창이 뜨는 자리라 피함). '유물' 은 게임 번역(Collection_Tab_Relic). 모드 관리에서 끌 수 있음 (ShowGuide)
     ///  - 유물 줄의 위치·크기는 건드리지 않음
     /// </summary>
-    [BepInPlugin(Guid, "Relic Peek", "0.1.0")]
+    [BepInPlugin(Guid, "Relic Peek", "0.1.1")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.relicpeek";
@@ -45,7 +47,7 @@ namespace PocketLegend.RelicPeek
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "모드 사용 여부 (타이틀 화면의 모드 관리에서도 변경 가능)");
-            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "유물 줄이 다른 창에 가려졌을 때 유물 줄 아래에 'Ctrl+Alt: 유물' 한 줄 표시");
+            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "보상 화면에서 유물 줄이 가려졌을 때 유물 줄 오른쪽에 'Ctrl+Alt: 유물' 한 줄 표시");
         }
 
         private void LateUpdate()
@@ -69,8 +71,10 @@ namespace PocketLegend.RelicPeek
         private static TextMeshProUGUI hint;
         private static bool raised;
         private static CanvasGroup group;
+        private static bool ownCanvas, ownGroup;   // 우리가 붙인 것만 없앰 (원래 있던 것은 값만 되돌림)
         private static float groupAlpha;
-        private static bool groupIgnore;
+        private static bool groupIgnore, canvasOverride;
+        private static int canvasLayer, canvasOrder;
         private static Canvas raisedGuide;
         private static int guideOrder;
         private static float timer;
@@ -88,7 +92,8 @@ namespace PocketLegend.RelicPeek
         {
             var ui = Getable.Get<PlayerRelicUI>();
             if (ui != relicUI) { Restore(); relicUI = ui; canvas = null; raycaster = null; hint = null; }
-            bool active = Plugin.Enabled.Value && ui != null && ui.isActiveAndEnabled && ui.elementParent != null && ui.elementParent.childCount > 0;
+            bool active = Plugin.Enabled.Value && ui != null && ui.isActiveAndEnabled && ui.elementParent != null && ui.elementParent.childCount > 0
+                && RewardOpen();
             if (!active) { Restore(); SetHint(false); return; }
 
             bool held = Held;
@@ -101,28 +106,33 @@ namespace PocketLegend.RelicPeek
             SetHint(Plugin.ShowGuide.Value && !raised && blocked);
         }
 
-        private static void Ensure()
+        /// <summary>보상 화면(카드 선택 / 전투 보상)이 떠 있는지</summary>
+        private static bool RewardOpen()
         {
-            if (canvas != null) return;
-            var go = relicUI.gameObject;
-            canvas = go.GetComponent<Canvas>() ?? go.AddComponent<Canvas>();
-            canvas.overrideSorting = false;
-            raycaster = go.GetComponent<GraphicRaycaster>() ?? go.AddComponent<GraphicRaycaster>();
-            raycaster.enabled = false;
+            var sel = Getable.Get<SelectItemUI>();
+            if (sel != null && sel.isActiveAndEnabled) return true;
+            var rew = Getable.Get<RewardUI>();
+            return rew != null && rew.isActiveAndEnabled;
         }
 
         private static void Raise()
         {
-            Ensure();
+            var go = relicUI.gameObject;
+            canvas = go.GetComponent<Canvas>();
+            ownCanvas = canvas == null;
+            if (ownCanvas) canvas = go.AddComponent<Canvas>();
+            else { canvasOverride = canvas.overrideSorting; canvasLayer = canvas.sortingLayerID; canvasOrder = canvas.sortingOrder; }
+            raycaster = go.GetComponent<GraphicRaycaster>() == null ? go.AddComponent<GraphicRaycaster>() : null;
             var guideCanvas = GuideCanvas();
             var root = Host();
             int top = TopOrder(canvas);
             canvas.overrideSorting = true;
             canvas.sortingLayerID = root.sortingLayerID;
             canvas.sortingOrder = top + 1;
-            raycaster.enabled = true;
             // 완전히 불투명하게: 위쪽 반투명 효과(다른 모드의 화면 확인 모드 등)를 무시하고 alpha 1
-            group = relicUI.GetComponent<CanvasGroup>() ?? relicUI.gameObject.AddComponent<CanvasGroup>();
+            group = go.GetComponent<CanvasGroup>();
+            ownGroup = group == null;
+            if (ownGroup) group = go.AddComponent<CanvasGroup>();
             groupAlpha = group.alpha; groupIgnore = group.ignoreParentGroups;
             group.alpha = 1f; group.ignoreParentGroups = true;
             if (guideCanvas != null && guideCanvas.sortingLayerID == canvas.sortingLayerID && guideCanvas.sortingOrder <= canvas.sortingOrder)
@@ -165,10 +175,19 @@ namespace PocketLegend.RelicPeek
         {
             if (!raised) return;
             raised = false;
-            if (canvas != null) canvas.overrideSorting = false;
-            if (raycaster != null) raycaster.enabled = false;
-            if (group != null) { group.alpha = groupAlpha; group.ignoreParentGroups = groupIgnore; }
-            group = null;
+            // 붙인 것을 모두 없앰 (GraphicRaycaster 가 Canvas 에 의존하므로 먼저)
+            if (raycaster != null) UnityEngine.Object.DestroyImmediate(raycaster);
+            if (group != null)
+            {
+                if (ownGroup) UnityEngine.Object.DestroyImmediate(group);
+                else { group.alpha = groupAlpha; group.ignoreParentGroups = groupIgnore; }
+            }
+            if (canvas != null)
+            {
+                if (ownCanvas) UnityEngine.Object.DestroyImmediate(canvas);
+                else { canvas.overrideSorting = canvasOverride; canvas.sortingLayerID = canvasLayer; canvas.sortingOrder = canvasOrder; }
+            }
+            raycaster = null; group = null; canvas = null;
             if (raisedGuide != null) raisedGuide.sortingOrder = guideOrder;
             raisedGuide = null;
         }
@@ -189,7 +208,7 @@ namespace PocketLegend.RelicPeek
             return !hits[0].gameObject.transform.IsChildOf(relicUI.transform);
         }
 
-        /// <summary>유물 줄 바로 아래 왼쪽에 한 줄 (유물 줄 캔버스 안이라 덮는 창 위에 보임)</summary>
+        /// <summary>유물 줄 오른쪽 옆에 한 줄 (안내 자신의 캔버스로 덮는 창 위에 보임)</summary>
         private static void SetHint(bool want)
         {
             if (!want)
@@ -197,7 +216,6 @@ namespace PocketLegend.RelicPeek
                 if (hint != null && hint.gameObject.activeSelf) hint.gameObject.SetActive(false);
                 return;
             }
-            Ensure();
             if (hint == null) hint = Create();
             if (hint == null) return;
             // 안내만 덮는 창 위로 보이게: 안내 자신의 캔버스 정렬만 올림 (유물 줄은 누르기 전까지 그대로 가려져 있음, 클릭도 받지 않음)
@@ -215,7 +233,7 @@ namespace PocketLegend.RelicPeek
         private static void Place()
         {
             var parent = (RectTransform)relicUI.transform;
-            float bottom = float.MaxValue, left = float.MaxValue;
+            float right = float.MinValue, top = float.MinValue, bottom = float.MaxValue;
             var corners = new Vector3[4];
             foreach (RectTransform child in relicUI.elementParent)
             {
@@ -224,15 +242,15 @@ namespace PocketLegend.RelicPeek
                 foreach (var w in corners)
                 {
                     Vector2 p = parent.InverseTransformPoint(w);
-                    bottom = Mathf.Min(bottom, p.y); left = Mathf.Min(left, p.x);
+                    right = Mathf.Max(right, p.x); top = Mathf.Max(top, p.y); bottom = Mathf.Min(bottom, p.y);
                 }
             }
-            if (bottom == float.MaxValue) return;
+            if (right == float.MinValue) return;
             var rt = hint.rectTransform;
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 0.5f);
             rt.sizeDelta = new Vector2(260f, 30f);
-            var pos = new Vector3(left, bottom - 6f, 0f);
+            var pos = new Vector3(right + 12f, (top + bottom) * 0.5f, 0f);
             if (rt.localPosition != pos) rt.localPosition = pos;
         }
 
@@ -257,7 +275,7 @@ namespace PocketLegend.RelicPeek
             t.fontSize = t.fontSizeMax;
             t.overflowMode = TextOverflowModes.Ellipsis;
             t.enableWordWrapping = false;
-            t.alignment = TextAlignmentOptions.TopLeft;
+            t.alignment = TextAlignmentOptions.MidlineLeft;
             t.color = sample.color;
             t.raycastTarget = false;
             return t;
