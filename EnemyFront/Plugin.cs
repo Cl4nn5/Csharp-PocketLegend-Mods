@@ -17,7 +17,7 @@ namespace PocketLegend.EnemyFront
     ///   GraphicRaycaster 를 잠깐 붙임(버프·의도 설명창이 그대로 뜨게). 떼면 붙인 것을 지우고 몸 정렬을 되돌림.
     /// - 위치·크기·형제 순서(게임이 GetChild(Index) 로 적을 찾음)는 바꾸지 않음. 판정은 올린 적이 화면에서 맨 앞인 만큼만 달라짐.
     /// </summary>
-    [BepInPlugin(Guid, "Enemy Front", "0.1.0")]
+    [BepInPlugin(Guid, "Enemy Front", "0.1.1")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.enemyfront";
@@ -45,6 +45,7 @@ namespace PocketLegend.EnemyFront
         private int origOrder;
         private Canvas canvas;
         private GraphicRaycaster raycaster;
+        private GameObject uiObject;
 
         internal static void Bring(EnemyUI e)
         {
@@ -75,6 +76,8 @@ namespace PocketLegend.EnemyFront
             f.canvas.sortingLayerID = root.sortingLayerID;
             f.canvas.sortingOrder = top + 2;
             f.raycaster = ui.gameObject.AddComponent<GraphicRaycaster>();
+            f.uiObject = ui.gameObject;
+            RefreshText(f.uiObject);
             Current = f;
         }
 
@@ -83,9 +86,20 @@ namespace PocketLegend.EnemyFront
             if (raycaster != null) DestroyImmediate(raycaster);
             if (canvas != null) DestroyImmediate(canvas);
             raycaster = null; canvas = null;
+            if (uiObject != null) RefreshText(uiObject);
+            uiObject = null;
             if (mesh != null) mesh.sortingOrder = origOrder;
             mesh = null;
             if (Current == this) Current = null;
+        }
+
+        /// <summary>
+        /// 캔버스를 붙이거나 뗀 글자는, 나중에 게임 글꼴 아틀라스에 새 글자가 추가될 때 일부 글자(예: 이름의 '요')가 빠져 보일 수 있다.
+        /// 붙이고 뗄 때마다 그 아래 글자를 모두 다시 만들게 표시한다.
+        /// </summary>
+        private static void RefreshText(GameObject go)
+        {
+            foreach (var t in go.GetComponentsInChildren<TMPro.TMP_Text>(true)) { t.havePropertiesChanged = true; t.SetAllDirty(); }
         }
 
         private void OnDisable() { try { Restore(); } catch (Exception ex) { Plugin.Log.LogError(ex); } }
