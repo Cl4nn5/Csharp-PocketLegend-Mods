@@ -25,7 +25,7 @@
 #>
 param(
     [string]$BepInExVersion = "5.4.23.6",
-    [string]$GameBuild = "27691943",       # Steam 빌드 번호 (steamapps\appmanifest_3129790.acf 의 buildid)
+    [string]$GameBuild = "27733454",       # Steam 빌드 번호 (steamapps\appmanifest_3129790.acf 의 buildid)
     [switch]$SkipBuild
 )
 
