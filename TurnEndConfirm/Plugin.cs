@@ -5,7 +5,9 @@ using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace PocketLegend.TurnEndConfirm
 {
@@ -17,8 +19,12 @@ namespace PocketLegend.TurnEndConfirm
     /// - 턴 종료 버튼의 Click(ButtonUI.Click) 앞에서 막음 → 마우스 클릭, 패드 X, 턴 종료 단축키(Turn End Key) 모두 이 경로.
     ///   게임이 스스로 부르는 BattleUI.TurnEnd (자동 진행 AutoPlayBot, 협동에서 쓰러졌을 때 자동 턴 종료)는 막지 않음
     /// - 협동(온라인·싱글)도 내 턴 종료만 묻고, 확인하면 원래 TurnEnd 를 그대로 부름
+    /// 0.2.0 확인 키: 이 모드가 띄운 확인창에서만 키로 '확인'(PopupUI.Confirm = 확인 버튼 클릭과 같음).
+    ///   기본 "Same" = 턴 종료 단축키(Turn End Key)와 같은 키 (그 모드가 없거나 꺼졌거나 좌+우클릭이면 F).
+    ///   창을 띄운 그 키 입력으로 바로 확인되지 않게: 창이 뜬 뒤 키를 한 번 뗐다가 새로 눌러야 하고, 뜬 뒤 0.15초 동안은 무시.
+    ///   취소(Esc 등)는 게임 그대로. 확인 버튼 안 왼쪽에 키 이름(턴 종료 버튼 키 표시와 같은 모양, 레이아웃 무시)
     /// </summary>
-    [BepInPlugin(Guid, "Turn End Confirm", "0.1.0")]
+    [BepInPlugin(Guid, "Turn End Confirm", "0.2.0")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.turnendconfirm";
@@ -27,14 +33,126 @@ namespace PocketLegend.TurnEndConfirm
         public const string NameKo = "턴 종료 확인";
         public const bool SingleOnly = false;
 
+        public const string MenuOptions = "General/ConfirmKey;Guide/ShowKey";
+
+        internal const string Same = "Same", NoKey = "None";
+        private static readonly string[] Keys = { Same, "F", "E", "Q", "R", "T", "G", "Tab", "M4", "M5", NoKey };
+
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
+        internal static ConfigEntry<string> ConfirmKey;
+        internal static ConfigEntry<bool> ShowKey;
+
+        /// <summary>모드 관리의 세부 옵션 줄에 보일 문구 (value 가 null 이면 항목 이름)</summary>
+        public static string MenuText(string key, string value, bool korean)
+        {
+            if (value != null)
+            {
+                if (key != "ConfirmKey") return null;
+                if (value == Same) return korean ? "턴 종료 키와 같게" : "Same as turn end key";
+                if (value == NoKey) return korean ? "안 씀" : "None";
+                if (value == "M4") return korean ? "M4 (뒤로)" : "M4 (Back)";
+                if (value == "M5") return korean ? "M5 (앞으로)" : "M5 (Forward)";
+                return null;
+            }
+            if (key == "ConfirmKey") return korean ? "확인 키" : "Confirm key";
+            if (key == "ShowKey") return korean ? "확인 버튼에 키 표시" : "Show key on button";
+            return null;
+        }
 
         private void Awake()
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "모드 사용 여부 (타이틀 화면의 모드 관리에서도 변경 가능)");
+            ConfirmKey = Config.Bind("General", "ConfirmKey", Same, new ConfigDescription("확인창의 '확인' 키 (Same = 턴 종료 단축키와 같은 키, 없거나 좌+우클릭이면 F. None = 키 안 씀)", new AcceptableValueList<string>(Keys)));
+            ShowKey = Config.Bind("Guide", "ShowKey", true, "확인창의 확인 버튼 안 왼쪽에 키 이름 표시");
             new Harmony(Guid).PatchAll(typeof(Plugin).Assembly);
+        }
+
+        private void Update()
+        {
+            try { ConfirmByKey.Tick(); }
+            catch (Exception e) { Log.LogError(e); }
+        }
+
+        /// <summary>지금 쓸 확인 키 이름 (null = 안 씀)</summary>
+        internal static string KeyName
+        {
+            get
+            {
+                var v = ConfirmKey.Value;
+                if (v == NoKey) return null;
+                if (v != Same) return v;
+                try
+                {
+                    var t = AccessTools.TypeByName("PocketLegend.TurnEndKey.Plugin");
+                    var en = t != null ? AccessTools.Field(t, "Enabled")?.GetValue(null) as ConfigEntry<bool> : null;
+                    var k = t != null ? AccessTools.Field(t, "Key")?.GetValue(null) as ConfigEntry<string> : null;
+                    if (en != null && en.Value && k != null && !string.IsNullOrEmpty(k.Value) && k.Value != "LR") return k.Value;
+                }
+                catch { }
+                return "F";
+            }
+        }
+
+        internal static KeyCode ToKeyCode(string name)
+        {
+            if (name == "M4") return KeyCode.Mouse3;
+            if (name == "M5") return KeyCode.Mouse4;
+            try { return (KeyCode)Enum.Parse(typeof(KeyCode), name, true); } catch { return KeyCode.None; }
+        }
+    }
+
+    /// <summary>이 모드가 띄운 확인창에서만: 새로 누른 확인 키 = 확인 버튼</summary>
+    internal static class ConfirmByKey
+    {
+        private static PopupUI popup;     // 이 모드가 연 창 (게임의 다른 확인창에는 반응하지 않음)
+        private static float openedAt;
+        private static bool armed;        // 창이 뜬 뒤 키를 한 번 뗐는가
+        private static TextMeshProUGUI badge;
+        private static System.Reflection.MethodInfo newText;
+        private static readonly Color Cream = new Color(1f, 0.96f, 0.86f, 1f);
+
+        internal static void Opened(PopupUI p) { popup = p; openedAt = Time.unscaledTime; armed = false; }
+
+        public static void Tick()
+        {
+            bool open = popup != null && popup.IsOpen && Plugin.Enabled.Value;
+            if (!open) { popup = null; ShowBadge(false, null); return; }
+            string name = Plugin.KeyName;
+            var key = name == null ? KeyCode.None : Plugin.ToKeyCode(name);
+            bool usable = key != KeyCode.None && !MobileInput.IsMobile;
+            ShowBadge(usable && Plugin.ShowKey.Value && !GameInput.IsGamepadActive, name);
+            if (!usable) return;
+            if (!Input.GetKey(key)) armed = true;
+            if (armed && Time.unscaledTime - openedAt >= 0.15f && Input.GetKeyDown(key))
+            {
+                var p = popup; popup = null; ShowBadge(false, null);
+                Plugin.Log.LogInfo("턴 종료 확인: " + name + " 키로 확인");
+                p.Confirm();
+            }
+        }
+
+        private static void ShowBadge(bool show, string name)
+        {
+            if (!show) { if (badge != null && badge.gameObject.activeSelf) badge.gameObject.SetActive(false); return; }
+            if (badge == null && !Create()) return;
+            if (!badge.gameObject.activeSelf) badge.gameObject.SetActive(true);
+            if (badge.text != name) badge.text = name;
+        }
+
+        private static bool Create()
+        {
+            newText = newText ?? AccessTools.Method(typeof(CoopUI), "NewText");
+            if (newText == null || popup == null || !(popup.confirmButton.transform is RectTransform button)) return false;
+            badge = (TextMeshProUGUI)newText.Invoke(null, new object[] { "TurnEndConfirm_KeyBadge", button, "", 30f, Vector2.zero, new Vector2(64f, 40f), Cream, TextAlignmentOptions.Center });
+            badge.enableWordWrapping = false;
+            badge.raycastTarget = false;
+            badge.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            var rt = badge.rectTransform;
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 0.5f);
+            rt.anchoredPosition = new Vector2(16f, 2f);
+            return true;
         }
     }
 
@@ -72,6 +190,7 @@ namespace PocketLegend.TurnEndConfirm
 
                 var battle = __instance;
                 popup.Open(() => Message(kinds), () => battle.TurnEnd());   // 확인 = 버튼이 하던 일(OnClick = TurnEnd) 그대로
+                ConfirmByKey.Opened(popup);
                 Plugin.Log.LogInfo("턴 종료 확인: 사용 가능 " + string.Join(", ", kinds));
                 return false;
             }

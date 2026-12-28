@@ -23,7 +23,7 @@ namespace PocketLegend.CardMark
     ///  - 폐기: 강화(대장간 강화석, 이벤트 강화의 카드 선택) 전에 확인 창
     ///  - 표식은 카드 하나하나(CardData.ID)에 붙고 파일에 저장되어 그 판이 끝날 때까지 유지
     /// </summary>
-    [BepInPlugin(Guid, "Card Mark", "0.3.0")]
+    [BepInPlugin(Guid, "Card Mark", "0.4.2")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.cardmark";
@@ -48,16 +48,27 @@ namespace PocketLegend.CardMark
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "모드 사용 여부 (타이틀 화면의 모드 관리에서도 변경 가능)");
-            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "덱 보기·카드 고르기 화면에 'Shift+우클릭: 잠금 / 폐기' 한 줄, 표식에 마우스를 올리면 뜻 표시");
+            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "덱 보기·카드 고르기 화면과 보상 카드 고르기 화면(전투 왼쪽 아래 안내 위)에 'Shift+우클릭: 잠금 / 폐기' 한 줄, 표식에 마우스를 올리면 뜻 표시");
             Marks.Load(Path.Combine(Paths.ConfigPath, Guid + ".marks.txt"));
             new Harmony(Guid).PatchAll(typeof(Patches));
         }
 
         private void Update()
         {
-            try { Hint.Update(); DeckHint.Update(); }
+            try { Hint.Update(); DeckHint.Update(); BattleHint.Update("ModHint_2_CardMark", 2, Enabled.Value && ShowGuide.Value && !MobileInput.IsMobile && RewardChoiceOpen(), RewardHintText); }
             catch (Exception e) { Log.LogError(e); }
         }
+
+        /// <summary>보상·이벤트 카드 고르기 화면(SelectItemUI)에 카드가 떠 있는가 (표식을 달 수 있는 화면)</summary>
+        private static bool RewardChoiceOpen()
+        {
+            if (!Getable.TryGet<SelectItemUI>(out var ui) || ui == null || !ui.gameObject.activeInHierarchy || ui.itemParent == null) return false;
+            for (int i = 0; i < ui.itemParent.childCount; i++)
+                if (ui.itemParent.GetChild(i).gameObject.activeInHierarchy) return true;
+            return false;
+        }
+
+        private static string RewardHintText() => Ko ? "Shift+우클릭: 잠금 / 폐기 표식" : "Shift+Right-click: Lock / To remove mark";
 
         internal static bool Shift => Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         internal static bool Ko
@@ -402,24 +413,98 @@ namespace PocketLegend.CardMark
                     ((RectTransform)btn.transform).GetWorldCorners(corners);
                     foreach (var w in corners) rowTop = Mathf.Max(rowTop, root.InverseTransformPoint(w).y);
                 }
-            const float H = 30f, Gap = 24f, RightPad = 160f;
+            const float H = 30f, Gap = 24f, RightPad = 160f, MinW = 160f;
             float x0 = right + Gap, x1 = root.rect.xMax - RightPad;
-            bool fits = rowBottom != float.MaxValue && x1 - x0 >= 160f;
-            if (!want || !fits)
+            bool found = rowBottom != float.MaxValue;
+            if (found)
+            {
+                // 오른쪽 위 '유형별 개수' 표(Item Type Count 모드) 등 같은 높이에 있는 것과 겹치지 않게 그 왼쪽까지만
+                var box = GameObject.Find("ItemCountBox")?.transform as RectTransform;   // 켜져 있는 것만 찾힘
+                if (box != null && Band(root, box, out float bl, out float br, out float bb, out float bt) && bt > rowBottom && bb < rowTop && br > x0)
+                    x1 = Mathf.Min(x1, bl - Gap);
+                // 오른쪽이 좁으면 제목과 정렬 버튼 사이 빈 곳
+                if (x1 - x0 < MinW)
+                {
+                    float titleRight = root.rect.xMin + 20f;
+                    foreach (var t in root.GetComponentsInChildren<TMP_Text>(false))
+                    {
+                        if (t.name == Name || t.transform.IsChildOf(deck.cardParent) || string.IsNullOrEmpty(t.text)) continue;
+                        var b3 = t.textBounds;
+                        if (b3.size.x <= 0f) continue;
+                        Vector2 lo = root.InverseTransformPoint(t.transform.TransformPoint(b3.min));
+                        Vector2 hi = root.InverseTransformPoint(t.transform.TransformPoint(b3.max));
+                        if (hi.y < rowBottom || lo.y > rowTop || hi.x > left) continue;   // 같은 줄, 정렬 버튼 왼쪽에 있는 글(제목)만
+                        titleRight = Mathf.Max(titleRight, hi.x);
+                    }
+                    x0 = titleRight + Gap; x1 = left - Gap;
+                }
+            }
+            bool fits = found && x1 - x0 >= MinW;
+            // 줄에 자리가 없으면 (카드 제거 화면처럼 제목이 김): 제목 줄 아래, 카드 첫 열 왼쪽 빈 곳에 두 줄로
+            bool gutter = false;
+            float gx0 = 0f, gx1 = 0f, gTop = 0f;
+            if (found && !fits)
+            {
+                float cardsLeft = float.MaxValue, cardsTop = float.MinValue;
+                foreach (var ui in deck.CardUIs.Values)
+                {
+                    if (ui == null || !ui.gameObject.activeInHierarchy) continue;
+                    var r = (RectTransform)ui.transform;   // 위치·크기 값만 (확대 연출 무시)
+                    Vector2 lt = root.InverseTransformPoint(r.parent.TransformPoint(new Vector3(r.localPosition.x + r.rect.xMin, r.localPosition.y + r.rect.yMax, 0f)));
+                    cardsLeft = Mathf.Min(cardsLeft, lt.x); cardsTop = Mathf.Max(cardsTop, lt.y);
+                }
+                float screenLeft = root.rect.xMin;
+                var rc = root.GetComponentInParent<Canvas>()?.rootCanvas;
+                if (rc != null) { ((RectTransform)rc.transform).GetWorldCorners(corners); screenLeft = Mathf.Max(screenLeft, root.InverseTransformPoint(corners[0]).x); }
+                gx0 = screenLeft + 24f; gx1 = cardsLeft - Gap; gTop = rowBottom - 12f;
+                gutter = cardsLeft != float.MaxValue && gx1 - gx0 >= 120f;
+            }
+            if (!want || !(fits || gutter))
             {
                 if (label != null && label.gameObject.activeSelf) label.gameObject.SetActive(false);
                 return;
             }
             if (label == null) label = Create(root);
             if (label == null) return;
-            label.text = Plugin.Ko ? "Shift+우클릭: 잠금 / 폐기" : "Shift+Right-click: Lock / To remove";
             var rt = label.rectTransform;
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(Mathf.Min(420f, x1 - x0), H);
-            rt.localPosition = new Vector3(x0 + rt.sizeDelta.x * 0.5f, (rowBottom + rowTop) * 0.5f, 0f);
+            if (fits)
+            {
+                label.text = Plugin.Ko ? "Shift+우클릭: 잠금 / 폐기" : "Shift+Right-click: Lock / To remove";
+                label.alignment = TextAlignmentOptions.MidlineLeft;
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.sizeDelta = new Vector2(Mathf.Min(420f, x1 - x0), H);
+                rt.localPosition = new Vector3(x0 + rt.sizeDelta.x * 0.5f, (rowBottom + rowTop) * 0.5f, 0f);
+            }
+            else
+            {
+                label.text = Plugin.Ko ? "Shift+우클릭:\n잠금 / 폐기" : "Shift+Right-click:\nLock / To remove";
+                label.alignment = TextAlignmentOptions.TopLeft;
+                rt.pivot = new Vector2(0f, 1f);
+                rt.sizeDelta = new Vector2(Mathf.Min(260f, gx1 - gx0), H * 2f + 4f);
+                rt.localPosition = new Vector3(gx0, gTop, 0f);
+            }
             if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
             rt.SetAsLastSibling();
+        }
+
+        /// <summary>다른 UI 의 사각형을 root 로컬 좌표로 (다른 캔버스여도 화면 좌표를 거쳐 변환)</summary>
+        private static bool Band(RectTransform root, RectTransform other, out float l, out float r, out float b, out float t)
+        {
+            l = r = b = t = 0f;
+            var oc = other.GetComponentInParent<Canvas>()?.rootCanvas; var rc = root.GetComponentInParent<Canvas>()?.rootCanvas;
+            if (oc == null || rc == null) return false;
+            Camera ocam = oc.renderMode == RenderMode.ScreenSpaceOverlay ? null : oc.worldCamera;
+            Camera rcam = rc.renderMode == RenderMode.ScreenSpaceOverlay ? null : rc.worldCamera;
+            other.GetWorldCorners(corners);
+            l = b = float.MaxValue; r = t = float.MinValue;
+            foreach (var w in corners)
+            {
+                var sp = RectTransformUtility.WorldToScreenPoint(ocam, w);
+                if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(root, sp, rcam, out var p)) return false;
+                l = Mathf.Min(l, p.x); r = Mathf.Max(r, p.x); b = Mathf.Min(b, p.y); t = Mathf.Max(t, p.y);
+            }
+            return true;
         }
 
         private static TextMeshProUGUI Create(RectTransform root)
@@ -598,6 +683,106 @@ namespace PocketLegend.CardMark
                 return !slit;
             }
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 전투 화면 왼쪽 아래 게임 조작 안내(BattleUI.guideDefaultKeyUI, "잡기 / 사용") 바로 위에 한 줄.
+    /// 여러 모드의 줄은 이름(ModHint_순번_모드)의 순번대로 아래에서 위로 쌓임.
+    /// 게임 UI 는 옮기지 않고(레이아웃 무시), 인벤토리와 겹치면 숨김. 게임 안내와 같은 글꼴·색
+    /// </summary>
+    internal static class BattleHint
+    {
+        private static readonly Vector3[] corners = new Vector3[4];
+        private static float timer;
+
+        public static void Update(string name, int slot, bool want, Func<string> text)
+        {
+            timer -= Time.unscaledDeltaTime;
+            if (timer > 0f) return;
+            timer = 0.2f;
+            var battle = Getable.Get<BattleUI>();
+            var guide = battle != null ? battle.guideDefaultKeyUI : null;
+            if (guide == null || guide.parent == null) return;
+            var parent = (RectTransform)guide.parent;
+            var label = parent.Find(name)?.GetComponent<TextMeshProUGUI>();
+            if (!want || !guide.gameObject.activeInHierarchy)
+            {
+                if (label != null && label.gameObject.activeSelf) label.gameObject.SetActive(false);
+                return;
+            }
+            var sample = guide.GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t => t.font != null);
+            if (sample == null) return;
+            if (label == null) label = Create(parent, name, sample);
+            label.fontSizeMax = sample.fontSize * 0.8f;
+            label.text = text();
+            // 게임 안내의 위쪽 왼쪽 (부모 기준)
+            // 실제로 그려진 글자 범위 기준 (게임 안내 글자는 칸 밖으로 넘쳐 그려짐)
+            float top = float.MinValue, left = float.MaxValue;
+            foreach (var t in guide.GetComponentsInChildren<TMP_Text>(false))
+            {
+                if (t == label) continue;
+                var b = t.textBounds;
+                if (b.size.x <= 0f) continue;
+                Vector2 hi = parent.InverseTransformPoint(t.transform.TransformPoint(b.max));
+                Vector2 lo = parent.InverseTransformPoint(t.transform.TransformPoint(b.min));
+                top = Mathf.Max(top, Mathf.Max(hi.y, lo.y)); left = Mathf.Min(left, Mathf.Min(hi.x, lo.x));
+            }
+            guide.GetWorldCorners(corners);
+            foreach (var w in corners) { Vector2 p = parent.InverseTransformPoint(w); top = Mathf.Max(top, p.y); if (left == float.MaxValue) left = p.x; }
+            float size = sample.fontSize * 0.8f, line = size * 1.2f;   // 게임 안내보다 조금 작게 (모드 안내임을 구분, 인벤토리와 거리 확보)
+            int index = 0;   // 켜져 있는 다른 모드 줄 가운데 순번이 더 작은 것의 개수
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                var c = parent.GetChild(i);
+                if (c == label.transform || !c.gameObject.activeSelf || !c.name.StartsWith("ModHint_")) continue;
+                var parts = c.name.Split('_');
+                if (parts.Length > 1 && int.TryParse(parts[1], out var other) && other < slot) index++;
+            }
+            var rt = label.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.sizeDelta = new Vector2(340f, line);
+            rt.localPosition = new Vector3(left, top + 4f + index * line, 0f);
+            // 인벤토리와 겹치면 숨김 (가리지 않기)
+            bool overlap = false;
+            var inv = Getable.Get<InventoryBattleUI>();
+            if (inv != null && inv.inventoryUI != null)
+                {
+                var r = WorldRect(rt);
+                float m = r.height * 0.25f;   // 테두리에 붙지 않게 여유
+                overlap = Rect.MinMaxRect(r.xMin, r.yMin, r.xMax, r.yMax + m).Overlaps(WorldRect((RectTransform)inv.inventoryUI.transform));
+            }
+            if (label.gameObject.activeSelf == overlap) label.gameObject.SetActive(!overlap);
+        }
+
+        private static Rect WorldRect(RectTransform rt)
+        {
+            rt.GetWorldCorners(corners);
+            float x0 = Mathf.Min(corners[0].x, corners[2].x), x1 = Mathf.Max(corners[0].x, corners[2].x);
+            float y0 = Mathf.Min(corners[0].y, corners[2].y), y1 = Mathf.Max(corners[0].y, corners[2].y);
+            return Rect.MinMaxRect(x0, y0, x1, y1);
+        }
+
+        private static TextMeshProUGUI Create(RectTransform parent, string name, TMP_Text sample)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI), typeof(LayoutElement));
+            go.GetComponent<LayoutElement>().ignoreLayout = true;
+            go.transform.SetParent(parent, false);
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = sample.font;
+            t.fontSharedMaterial = sample.fontSharedMaterial;
+            t.spriteAsset = sample.spriteAsset;
+            t.fontSize = sample.fontSize;
+            t.enableAutoSizing = true;
+            t.fontSizeMin = Mathf.Max(10f, sample.fontSize * 0.6f);
+            t.fontSizeMax = sample.fontSize;
+            t.overflowMode = TextOverflowModes.Ellipsis;
+            t.enableWordWrapping = false;
+            t.alignment = TextAlignmentOptions.BottomLeft;
+            t.color = sample.color;
+            t.raycastTarget = false;
+            return t;
         }
     }
 }

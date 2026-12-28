@@ -27,7 +27,7 @@ namespace PocketLegend.DeckFilter
     ///  - 제목 줄 오른쪽 [－] 버튼: 패널을 제목 줄만 남기고 접음(필터는 그대로 적용, 고른 태그가 있으면 제목이 금색 "태그 필터 (2)"). [＋] 로 다시 펼침. 접힘 상태는 기억함
     ///  - 고른 태그는 기억하지 않음 (새 판/이어하기로 덱이 바뀌면 해제, 게임을 껐다 켜도 해제)
     /// </summary>
-    [BepInPlugin(Guid, "Deck Filter", "0.5.1")]
+    [BepInPlugin(Guid, "Deck Filter", "0.5.3")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.deckfilter";
@@ -189,7 +189,7 @@ namespace PocketLegend.DeckFilter
     {
         private const string PanelName = "DeckFilter_Panel";
         private const float DefaultWidth = 330f, MinWidth = 230f, MinHeight = 220f;
-        private const float Pad = 12f, ButtonH = 36f, Gap = 6f, Margin = 20f, TagMinWidth = 130f;
+        private const float Pad = 12f, ButtonH = 36f, Gap = 6f, Margin = 20f, TagMinWidth = 85f, AutoMinWidth = 200f;
         private const float TitleH = 30f, CountH = 30f, FoldW = 30f, CollapsedW = 190f;
         private static readonly Color Back = new Color(0.08f, 0.06f, 0.05f, 0.88f);
         private static readonly Color Gold = new Color(1f, 0.82f, 0.45f, 1f);   // 강조색 하나 (켜진 버튼, 구분선)
@@ -677,6 +677,8 @@ namespace PocketLegend.DeckFilter
         private void PlaceDividers()
         {
             var parent = deck.cardParent;
+            // 게임 DeckUI.Initialize(덱을 다시 만들 때)는 cardParent 의 자식을 모두 지움 → 우리 구분선도 지워짐. 지워진 것은 목록에서 빼고 새로 만듦
+            dividers.RemoveAll(d => d.line == null);
             while (dividers.Count < wantedDividers.Count) dividers.Add((NewDivider(), null));
             var grid = parent.GetComponent<GridLayoutGroup>();
             float gap = grid != null ? grid.spacing.y : 8f;
@@ -690,12 +692,30 @@ namespace PocketLegend.DeckFilter
                 if (!show) continue;
                 var card = (RectTransform)wantedDividers[i].below.transform;
                 float top = card.localPosition.y + card.rect.yMax;   // cardParent 기준 카드 윗변
+                // 선은 카드 열 너비만 (목록 양 끝 여백·패널 아래로 뻗지 않게)
+                float x0 = float.MaxValue, x1 = float.MinValue;
+                foreach (var ui in deck.CardUIs.Values)
+                {
+                    if (ui == null || !ui.gameObject.activeInHierarchy) continue;
+                    var r = (RectTransform)ui.transform;
+                    x0 = Mathf.Min(x0, r.localPosition.x + r.rect.xMin); x1 = Mathf.Max(x1, r.localPosition.x + r.rect.xMax);
+                }
+                if (x0 > x1) { x0 = parent.rect.xMin; x1 = parent.rect.xMax; }
+                float y = top + gap * 0.5f;
                 line.anchorMin = line.anchorMax = new Vector2(0.5f, 0.5f);
                 line.pivot = new Vector2(0.5f, 0.5f);
-                line.sizeDelta = new Vector2(parent.rect.width, 4f);
-                line.localPosition = new Vector3(parent.rect.center.x, top + gap * 0.5f, 0f);
+                line.sizeDelta = new Vector2(x1 - x0, 4f);
+                line.localPosition = new Vector3((x0 + x1) * 0.5f, y, 0f);
                 var label = line.GetComponentInChildren<TextMeshProUGUI>(true);
-                if (label != null) label.text = wantedDividers[i].label;
+                if (label != null)
+                {
+                    label.text = wantedDividers[i].label;
+                    // 이름 글자가 패널에 가리면 패널 오른쪽으로 (선 위 글자 줄 높이와 패널이 겹칠 때만)
+                    float lx = 4f;
+                    if (PanelRectIn(parent, out var pr) && pr.yMin < y + 26f && pr.yMax > y && pr.xMax + 8f > x0 + lx && pr.xMin < x0 + lx + 200f)
+                        lx = Mathf.Min(pr.xMax + 8f - x0, Mathf.Max(4f, x1 - x0 - 200f));
+                    label.rectTransform.anchoredPosition = new Vector2(lx, 2f);
+                }
                 line.SetAsLastSibling();
             }
         }
@@ -728,7 +748,24 @@ namespace PocketLegend.DeckFilter
 
             // 크기: 0 이면 자동 (너비 330, 높이는 내용에 맞춤). 화면보다 크지 않게
             float maxH = Mathf.Max(MinHeight, parent.rect.height - 40f);
-            float width = Mathf.Clamp(size.x > 0f ? size.x : DefaultWidth, MinWidth, Mathf.Max(MinWidth, parent.rect.width * 0.5f));
+            // 카드 첫 열 왼쪽 (cardParent 안쪽 여백 기준이라 카드가 커지는 연출에도 흔들리지 않음)
+            float cardsLeftX = CardsLeft(parent);
+            var canvas = GetComponentInParent<Canvas>()?.rootCanvas;
+            float screenLeftX = float.MinValue;
+            if (canvas != null)
+            {
+                var cc0 = new Vector3[4];
+                ((RectTransform)canvas.transform).GetWorldCorners(cc0);
+                screenLeftX = parent.InverseTransformPoint(cc0[0]).x;
+            }
+            float width = size.x > 0f ? Mathf.Clamp(size.x, MinWidth, Mathf.Max(MinWidth, parent.rect.width * 0.5f)) : DefaultWidth;
+            // 패널 오른쪽 끝(카드 첫 열 왼쪽 - 여백 + 사용자 이동값)부터 화면 왼쪽 끝까지가 쓸 수 있는 너비.
+            // 그보다 넓으면 화면 안으로 밀려 카드를 덮으므로 그만큼 좁힘 (사용자가 직접 카드 위로 옮긴 경우는 그대로)
+            if (screenLeftX > float.MinValue)
+            {
+                float free = cardsLeftX - Margin + offset.x - (screenLeftX + 8f);
+                width = Mathf.Max(AutoMinWidth, Mathf.Min(width, free));
+            }
             if (collapsed) width = Mathf.Min(width, CollapsedW);   // 오른쪽 위 고정이라 접으면 왼쪽·아래가 줄어듦
             float inner = width - Pad * 2f;
             int cols = Mathf.Max(1, Mathf.FloorToInt((inner + Gap) / (TagMinWidth + Gap)));
@@ -750,10 +787,10 @@ namespace PocketLegend.DeckFilter
             var corners = new Vector3[4];
             target.GetWorldCorners(corners); // 0 왼쪽 아래, 1 왼쪽 위
             Vector2 topLeft = parent.InverseTransformPoint(corners[1]);
+            topLeft.x = cardsLeftX;   // 오른쪽 끝을 카드 첫 열 왼쪽에 (목록 영역 왼쪽보다 안쪽 여백만큼 오른쪽)
             Vector2 pos = topLeft - parent.rect.center + new Vector2(-Margin, 0f) + offset;
 
             // 화면 안으로 (pivot 이 오른쪽 위)
-            var canvas = GetComponentInParent<Canvas>()?.rootCanvas;
             if (canvas != null)
             {
                 var cc = new Vector3[4];
@@ -765,6 +802,33 @@ namespace PocketLegend.DeckFilter
             }
             rt.anchoredPosition = pos;
             rt.SetAsLastSibling();
+        }
+
+        /// <summary>카드 첫 열의 왼쪽 x (panel 부모 기준). cardParent 왼쪽 + 그리드 안쪽 여백</summary>
+        private float CardsLeft(RectTransform panelParent)
+        {
+            var cp = deck.cardParent;
+            float minX = float.MaxValue;
+            foreach (var ui in deck.CardUIs.Values)
+            {
+                if (ui == null || !ui.gameObject.activeInHierarchy) continue;
+                var r = (RectTransform)ui.transform;   // 위치·크기 값만 씀 (마우스 올림 확대 연출에 흔들리지 않음)
+                minX = Mathf.Min(minX, r.localPosition.x + r.rect.xMin);
+            }
+            if (minX == float.MaxValue) minX = cp.rect.xMin;
+            return panelParent.InverseTransformPoint(cp.TransformPoint(new Vector3(minX, cp.rect.yMax, 0f))).x;
+        }
+
+        /// <summary>패널 사각형 (cardParent 기준). 접힘·이동·크기 조절 모두 반영</summary>
+        private bool PanelRectIn(RectTransform space, out Rect r)
+        {
+            r = default;
+            if (!gameObject.activeInHierarchy) return false;
+            var cs = new Vector3[4];
+            ((RectTransform)transform).GetWorldCorners(cs);
+            Vector2 a = space.InverseTransformPoint(cs[0]), b = space.InverseTransformPoint(cs[2]);
+            r = Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
+            return true;
         }
 
         // ── UI 도우미 (2색: 어두운 바탕 + 금색 강조, 글자는 흰색) ──

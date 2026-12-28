@@ -56,7 +56,7 @@ dotnet build ModSwitch\ModSwitch.csproj -c Release -p:ModDev=true     # 개발�
 
 ```
 ModSource/
-├─ <모드 이름>/Plugin.cs, <모드 이름>.csproj   모드 24개 + ModSwitch(모드 관리)
+├─ <모드 이름>/Plugin.cs, <모드 이름>.csproj   모드 26개 + ModSwitch(모드 관리)
 ├─ 99_Upstreamed/<모드 이름>/                  공식 채택·개발사 수정으로 뺀 모드 (배포 제외, -p:Deploy=true 일 때만 plugins 로 복사)
 ├─ tools/Package.ps1                          배포 zip 생성
 ├─ tools/Preview-SteamGuide.ps1               스팀 가이드 미리보기
