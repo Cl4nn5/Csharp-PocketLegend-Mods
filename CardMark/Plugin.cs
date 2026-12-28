@@ -23,7 +23,7 @@ namespace PocketLegend.CardMark
     ///  - 폐기: 강화(대장간 강화석, 이벤트 강화의 카드 선택) 전에 확인 창
     ///  - 표식은 카드 하나하나(CardData.ID)에 붙고 파일에 저장되어 그 판이 끝날 때까지 유지
     /// </summary>
-    [BepInPlugin(Guid, "Card Mark", "0.4.0")]
+    [BepInPlugin(Guid, "Card Mark", "0.4.2")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.cardmark";
@@ -413,24 +413,98 @@ namespace PocketLegend.CardMark
                     ((RectTransform)btn.transform).GetWorldCorners(corners);
                     foreach (var w in corners) rowTop = Mathf.Max(rowTop, root.InverseTransformPoint(w).y);
                 }
-            const float H = 30f, Gap = 24f, RightPad = 160f;
+            const float H = 30f, Gap = 24f, RightPad = 160f, MinW = 160f;
             float x0 = right + Gap, x1 = root.rect.xMax - RightPad;
-            bool fits = rowBottom != float.MaxValue && x1 - x0 >= 160f;
-            if (!want || !fits)
+            bool found = rowBottom != float.MaxValue;
+            if (found)
+            {
+                // 오른쪽 위 '유형별 개수' 표(Item Type Count 모드) 등 같은 높이에 있는 것과 겹치지 않게 그 왼쪽까지만
+                var box = GameObject.Find("ItemCountBox")?.transform as RectTransform;   // 켜져 있는 것만 찾힘
+                if (box != null && Band(root, box, out float bl, out float br, out float bb, out float bt) && bt > rowBottom && bb < rowTop && br > x0)
+                    x1 = Mathf.Min(x1, bl - Gap);
+                // 오른쪽이 좁으면 제목과 정렬 버튼 사이 빈 곳
+                if (x1 - x0 < MinW)
+                {
+                    float titleRight = root.rect.xMin + 20f;
+                    foreach (var t in root.GetComponentsInChildren<TMP_Text>(false))
+                    {
+                        if (t.name == Name || t.transform.IsChildOf(deck.cardParent) || string.IsNullOrEmpty(t.text)) continue;
+                        var b3 = t.textBounds;
+                        if (b3.size.x <= 0f) continue;
+                        Vector2 lo = root.InverseTransformPoint(t.transform.TransformPoint(b3.min));
+                        Vector2 hi = root.InverseTransformPoint(t.transform.TransformPoint(b3.max));
+                        if (hi.y < rowBottom || lo.y > rowTop || hi.x > left) continue;   // 같은 줄, 정렬 버튼 왼쪽에 있는 글(제목)만
+                        titleRight = Mathf.Max(titleRight, hi.x);
+                    }
+                    x0 = titleRight + Gap; x1 = left - Gap;
+                }
+            }
+            bool fits = found && x1 - x0 >= MinW;
+            // 줄에 자리가 없으면 (카드 제거 화면처럼 제목이 김): 제목 줄 아래, 카드 첫 열 왼쪽 빈 곳에 두 줄로
+            bool gutter = false;
+            float gx0 = 0f, gx1 = 0f, gTop = 0f;
+            if (found && !fits)
+            {
+                float cardsLeft = float.MaxValue, cardsTop = float.MinValue;
+                foreach (var ui in deck.CardUIs.Values)
+                {
+                    if (ui == null || !ui.gameObject.activeInHierarchy) continue;
+                    var r = (RectTransform)ui.transform;   // 위치·크기 값만 (확대 연출 무시)
+                    Vector2 lt = root.InverseTransformPoint(r.parent.TransformPoint(new Vector3(r.localPosition.x + r.rect.xMin, r.localPosition.y + r.rect.yMax, 0f)));
+                    cardsLeft = Mathf.Min(cardsLeft, lt.x); cardsTop = Mathf.Max(cardsTop, lt.y);
+                }
+                float screenLeft = root.rect.xMin;
+                var rc = root.GetComponentInParent<Canvas>()?.rootCanvas;
+                if (rc != null) { ((RectTransform)rc.transform).GetWorldCorners(corners); screenLeft = Mathf.Max(screenLeft, root.InverseTransformPoint(corners[0]).x); }
+                gx0 = screenLeft + 24f; gx1 = cardsLeft - Gap; gTop = rowBottom - 12f;
+                gutter = cardsLeft != float.MaxValue && gx1 - gx0 >= 120f;
+            }
+            if (!want || !(fits || gutter))
             {
                 if (label != null && label.gameObject.activeSelf) label.gameObject.SetActive(false);
                 return;
             }
             if (label == null) label = Create(root);
             if (label == null) return;
-            label.text = Plugin.Ko ? "Shift+우클릭: 잠금 / 폐기" : "Shift+Right-click: Lock / To remove";
             var rt = label.rectTransform;
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(Mathf.Min(420f, x1 - x0), H);
-            rt.localPosition = new Vector3(x0 + rt.sizeDelta.x * 0.5f, (rowBottom + rowTop) * 0.5f, 0f);
+            if (fits)
+            {
+                label.text = Plugin.Ko ? "Shift+우클릭: 잠금 / 폐기" : "Shift+Right-click: Lock / To remove";
+                label.alignment = TextAlignmentOptions.MidlineLeft;
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.sizeDelta = new Vector2(Mathf.Min(420f, x1 - x0), H);
+                rt.localPosition = new Vector3(x0 + rt.sizeDelta.x * 0.5f, (rowBottom + rowTop) * 0.5f, 0f);
+            }
+            else
+            {
+                label.text = Plugin.Ko ? "Shift+우클릭:\n잠금 / 폐기" : "Shift+Right-click:\nLock / To remove";
+                label.alignment = TextAlignmentOptions.TopLeft;
+                rt.pivot = new Vector2(0f, 1f);
+                rt.sizeDelta = new Vector2(Mathf.Min(260f, gx1 - gx0), H * 2f + 4f);
+                rt.localPosition = new Vector3(gx0, gTop, 0f);
+            }
             if (!label.gameObject.activeSelf) label.gameObject.SetActive(true);
             rt.SetAsLastSibling();
+        }
+
+        /// <summary>다른 UI 의 사각형을 root 로컬 좌표로 (다른 캔버스여도 화면 좌표를 거쳐 변환)</summary>
+        private static bool Band(RectTransform root, RectTransform other, out float l, out float r, out float b, out float t)
+        {
+            l = r = b = t = 0f;
+            var oc = other.GetComponentInParent<Canvas>()?.rootCanvas; var rc = root.GetComponentInParent<Canvas>()?.rootCanvas;
+            if (oc == null || rc == null) return false;
+            Camera ocam = oc.renderMode == RenderMode.ScreenSpaceOverlay ? null : oc.worldCamera;
+            Camera rcam = rc.renderMode == RenderMode.ScreenSpaceOverlay ? null : rc.worldCamera;
+            other.GetWorldCorners(corners);
+            l = b = float.MaxValue; r = t = float.MinValue;
+            foreach (var w in corners)
+            {
+                var sp = RectTransformUtility.WorldToScreenPoint(ocam, w);
+                if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(root, sp, rcam, out var p)) return false;
+                l = Mathf.Min(l, p.x); r = Mathf.Max(r, p.x); b = Mathf.Min(b, p.y); t = Mathf.Max(t, p.y);
+            }
+            return true;
         }
 
         private static TextMeshProUGUI Create(RectTransform root)
