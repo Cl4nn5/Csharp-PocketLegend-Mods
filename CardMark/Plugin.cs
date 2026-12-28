@@ -23,7 +23,7 @@ namespace PocketLegend.CardMark
     ///  - 폐기: 강화(대장간 강화석, 이벤트 강화의 카드 선택) 전에 확인 창
     ///  - 표식은 카드 하나하나(CardData.ID)에 붙고 파일에 저장되어 그 판이 끝날 때까지 유지
     /// </summary>
-    [BepInPlugin(Guid, "Card Mark", "0.3.0")]
+    [BepInPlugin(Guid, "Card Mark", "0.4.0")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.cardmark";
@@ -48,16 +48,27 @@ namespace PocketLegend.CardMark
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "모드 사용 여부 (타이틀 화면의 모드 관리에서도 변경 가능)");
-            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "덱 보기·카드 고르기 화면에 'Shift+우클릭: 잠금 / 폐기' 한 줄, 표식에 마우스를 올리면 뜻 표시");
+            ShowGuide = Config.Bind("Guide", "ShowGuide", true, "덱 보기·카드 고르기 화면과 보상 카드 고르기 화면(전투 왼쪽 아래 안내 위)에 'Shift+우클릭: 잠금 / 폐기' 한 줄, 표식에 마우스를 올리면 뜻 표시");
             Marks.Load(Path.Combine(Paths.ConfigPath, Guid + ".marks.txt"));
             new Harmony(Guid).PatchAll(typeof(Patches));
         }
 
         private void Update()
         {
-            try { Hint.Update(); DeckHint.Update(); }
+            try { Hint.Update(); DeckHint.Update(); BattleHint.Update("ModHint_2_CardMark", 2, Enabled.Value && ShowGuide.Value && !MobileInput.IsMobile && RewardChoiceOpen(), RewardHintText); }
             catch (Exception e) { Log.LogError(e); }
         }
+
+        /// <summary>보상·이벤트 카드 고르기 화면(SelectItemUI)에 카드가 떠 있는가 (표식을 달 수 있는 화면)</summary>
+        private static bool RewardChoiceOpen()
+        {
+            if (!Getable.TryGet<SelectItemUI>(out var ui) || ui == null || !ui.gameObject.activeInHierarchy || ui.itemParent == null) return false;
+            for (int i = 0; i < ui.itemParent.childCount; i++)
+                if (ui.itemParent.GetChild(i).gameObject.activeInHierarchy) return true;
+            return false;
+        }
+
+        private static string RewardHintText() => Ko ? "Shift+우클릭: 잠금 / 폐기 표식" : "Shift+Right-click: Lock / To remove mark";
 
         internal static bool Shift => Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         internal static bool Ko
@@ -598,6 +609,106 @@ namespace PocketLegend.CardMark
                 return !slit;
             }
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 전투 화면 왼쪽 아래 게임 조작 안내(BattleUI.guideDefaultKeyUI, "잡기 / 사용") 바로 위에 한 줄.
+    /// 여러 모드의 줄은 이름(ModHint_순번_모드)의 순번대로 아래에서 위로 쌓임.
+    /// 게임 UI 는 옮기지 않고(레이아웃 무시), 인벤토리와 겹치면 숨김. 게임 안내와 같은 글꼴·색
+    /// </summary>
+    internal static class BattleHint
+    {
+        private static readonly Vector3[] corners = new Vector3[4];
+        private static float timer;
+
+        public static void Update(string name, int slot, bool want, Func<string> text)
+        {
+            timer -= Time.unscaledDeltaTime;
+            if (timer > 0f) return;
+            timer = 0.2f;
+            var battle = Getable.Get<BattleUI>();
+            var guide = battle != null ? battle.guideDefaultKeyUI : null;
+            if (guide == null || guide.parent == null) return;
+            var parent = (RectTransform)guide.parent;
+            var label = parent.Find(name)?.GetComponent<TextMeshProUGUI>();
+            if (!want || !guide.gameObject.activeInHierarchy)
+            {
+                if (label != null && label.gameObject.activeSelf) label.gameObject.SetActive(false);
+                return;
+            }
+            var sample = guide.GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t => t.font != null);
+            if (sample == null) return;
+            if (label == null) label = Create(parent, name, sample);
+            label.fontSizeMax = sample.fontSize * 0.8f;
+            label.text = text();
+            // 게임 안내의 위쪽 왼쪽 (부모 기준)
+            // 실제로 그려진 글자 범위 기준 (게임 안내 글자는 칸 밖으로 넘쳐 그려짐)
+            float top = float.MinValue, left = float.MaxValue;
+            foreach (var t in guide.GetComponentsInChildren<TMP_Text>(false))
+            {
+                if (t == label) continue;
+                var b = t.textBounds;
+                if (b.size.x <= 0f) continue;
+                Vector2 hi = parent.InverseTransformPoint(t.transform.TransformPoint(b.max));
+                Vector2 lo = parent.InverseTransformPoint(t.transform.TransformPoint(b.min));
+                top = Mathf.Max(top, Mathf.Max(hi.y, lo.y)); left = Mathf.Min(left, Mathf.Min(hi.x, lo.x));
+            }
+            guide.GetWorldCorners(corners);
+            foreach (var w in corners) { Vector2 p = parent.InverseTransformPoint(w); top = Mathf.Max(top, p.y); if (left == float.MaxValue) left = p.x; }
+            float size = sample.fontSize * 0.8f, line = size * 1.2f;   // 게임 안내보다 조금 작게 (모드 안내임을 구분, 인벤토리와 거리 확보)
+            int index = 0;   // 켜져 있는 다른 모드 줄 가운데 순번이 더 작은 것의 개수
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                var c = parent.GetChild(i);
+                if (c == label.transform || !c.gameObject.activeSelf || !c.name.StartsWith("ModHint_")) continue;
+                var parts = c.name.Split('_');
+                if (parts.Length > 1 && int.TryParse(parts[1], out var other) && other < slot) index++;
+            }
+            var rt = label.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0f, 0f);
+            rt.sizeDelta = new Vector2(340f, line);
+            rt.localPosition = new Vector3(left, top + 4f + index * line, 0f);
+            // 인벤토리와 겹치면 숨김 (가리지 않기)
+            bool overlap = false;
+            var inv = Getable.Get<InventoryBattleUI>();
+            if (inv != null && inv.inventoryUI != null)
+                {
+                var r = WorldRect(rt);
+                float m = r.height * 0.25f;   // 테두리에 붙지 않게 여유
+                overlap = Rect.MinMaxRect(r.xMin, r.yMin, r.xMax, r.yMax + m).Overlaps(WorldRect((RectTransform)inv.inventoryUI.transform));
+            }
+            if (label.gameObject.activeSelf == overlap) label.gameObject.SetActive(!overlap);
+        }
+
+        private static Rect WorldRect(RectTransform rt)
+        {
+            rt.GetWorldCorners(corners);
+            float x0 = Mathf.Min(corners[0].x, corners[2].x), x1 = Mathf.Max(corners[0].x, corners[2].x);
+            float y0 = Mathf.Min(corners[0].y, corners[2].y), y1 = Mathf.Max(corners[0].y, corners[2].y);
+            return Rect.MinMaxRect(x0, y0, x1, y1);
+        }
+
+        private static TextMeshProUGUI Create(RectTransform parent, string name, TMP_Text sample)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI), typeof(LayoutElement));
+            go.GetComponent<LayoutElement>().ignoreLayout = true;
+            go.transform.SetParent(parent, false);
+            var t = go.GetComponent<TextMeshProUGUI>();
+            t.font = sample.font;
+            t.fontSharedMaterial = sample.fontSharedMaterial;
+            t.spriteAsset = sample.spriteAsset;
+            t.fontSize = sample.fontSize;
+            t.enableAutoSizing = true;
+            t.fontSizeMin = Mathf.Max(10f, sample.fontSize * 0.6f);
+            t.fontSizeMax = sample.fontSize;
+            t.overflowMode = TextOverflowModes.Ellipsis;
+            t.enableWordWrapping = false;
+            t.alignment = TextAlignmentOptions.BottomLeft;
+            t.color = sample.color;
+            t.raycastTarget = false;
+            return t;
         }
     }
 }
