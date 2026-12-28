@@ -17,11 +17,12 @@ namespace PocketLegend.CardRightClick
     ///  - 손에 든 카드 (HandCardUI): 공식은 우클릭에 아무 동작이 없음
     ///  - 적 카드 / 보상 화면 카드: 설명창에 카드가 함께 뜨는 칸(FuncLinkUI 의 GuideLinkParam.card)
     ///    예) 적의 공격 의도(IntentUI)가 넣는 방해 카드, 보상 줄(RewardElementUI)의 카드
-    ///  - 인벤토리 아이템(ItemUI)은 공식 우클릭(사용)이 있으므로 건드리지 않음
+    ///  - 인벤토리 아이템(ItemUI): 우클릭은 공식 동작(사용) 그대로. Shift+우클릭(Shift+E 포함)이면 사용하지 않고 상세보기
+    ///    (공식은 Shift 를 보지 않고 바로 사용하므로, Shift 일 때만 ItemUI.OnPointerDown 을 가로챔. CardMark 는 아이템을 쓰지 않음)
     ///  - 창을 닫는 방법은 공식 그대로 (창 모양·내용은 바꾸지 않음)
-    ///  - Shift+우클릭은 카드 표식(CardMark 모드)용이라 여기서는 무시
+    ///  - 카드(손패·덱·적·보상)의 Shift+우클릭은 카드 표식(CardMark 모드)용이라 여기서는 무시
     /// </summary>
-    [BepInPlugin(Guid, "Card Right Click", "0.2.0")]
+    [BepInPlugin(Guid, "Card Right Click", "0.3.0")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.cardrightclick";
@@ -188,6 +189,20 @@ namespace PocketLegend.CardRightClick
 
     internal static class Patches
     {
+        // 인벤토리 아이템 Shift+우클릭 → 상세보기 (공식 우클릭 = 사용은 막음)
+        [HarmonyPrefix, HarmonyPatch(typeof(ItemUI), nameof(ItemUI.OnPointerDown))]
+        private static bool ItemUI_OnPointerDown(ItemUI __instance, PointerEventData eventData)
+        {
+            try
+            {
+                if (!Plugin.Enabled.Value || MobileInput.IsMobile || eventData.button != PointerEventData.InputButton.Right || !Plugin.Shift) return true;
+                if (PickUI.Current != null || __instance.ItemParam == null) return true; // 끌고 있는 중에는 공식 동작
+                Detail.Open(__instance.ItemParam);
+                return false;
+            }
+            catch (Exception e) { Plugin.Log.LogError(e); return true; }
+        }
+
         // 손패 카드 우클릭 (공식 HandCardUI.OnPointerClick 은 모바일 탭만 처리)
         [HarmonyPostfix, HarmonyPatch(typeof(HandCardUI), nameof(HandCardUI.OnPointerClick))]
         private static void HandCardUI_OnPointerClick(HandCardUI __instance, PointerEventData eventData)

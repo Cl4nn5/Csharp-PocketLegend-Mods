@@ -21,8 +21,11 @@ namespace PocketLegend.InventoryFit
     /// 0.3.0: Alt = "전투 화면 확인 모드". 인벤토리만이 아니라 전투 화면의 UI 전체(손패, 인벤토리, 유물 줄, 버튼,
     ///        상단 정보, 그 안에 붙은 모드 표시)를 반투명하게 하고, 캐릭터·적(체력바/방어도/버프/공격 의도 포함)만 그대로 둔다.
     ///        반투명 정도(PeekAlpha)를 모드 관리에서 −/+ 로 조절 (5%씩).
+    /// 0.4.2: 등급(희귀·고유·전설) 카드 그림은 발광 셰이더(UI/Default_Glow_Dissolve)라 반투명하게 하면 흐려지지 않고
+    ///        쨍한 단색으로 튀던 문제 → 확인 모드 동안만 그 그림을 기본 UI 머티리얼로 바꿔 다른 UI 와 똑같이 흐려지게 하고,
+    ///        끝나면 원래 머티리얼로 되돌림.
     /// </summary>
-    [BepInPlugin(Guid, "Inventory Fit", "0.4.1")]
+    [BepInPlugin(Guid, "Inventory Fit", "0.4.2")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.inventoryfit";
@@ -236,6 +239,11 @@ namespace PocketLegend.InventoryFit
         }
 
         private readonly List<Faded> faded = new List<Faded>();
+
+        // 발광 셰이더 그림: CanvasGroup 투명도를 받으면 단색으로 튀어서 확인 모드 동안만 기본 머티리얼로 바꿔 둠
+        private const string GlowShader = "UI/Default_Glow_Dissolve";
+        private readonly List<KeyValuePair<Graphic, Material>> swapped = new List<KeyValuePair<Graphic, Material>>();
+        private float nextScan;
         private bool peeking;
         private float appliedAlpha = -1f;
 
@@ -290,6 +298,7 @@ namespace PocketLegend.InventoryFit
             // 아이템을 드래그하는 동안에는 원래대로 (놓을 자리가 잘 보이게)
             bool want = on && PickUI.Current == null;
             if (want && peeking && !Mathf.Approximately(appliedAlpha, Plugin.PeekAlpha.Value)) Restore(); // 불투명도를 바꾸면 다시 적용
+            if (want && peeking && Time.unscaledTime >= nextScan) SwapGlow(); // 확인 모드 중에 새로 뽑거나 다시 그린 카드
             if (want == peeking) return;
             if (want) Apply(battle); else Restore();
         }
@@ -310,6 +319,24 @@ namespace PocketLegend.InventoryFit
             roots = roots.Where(r => !roots.Any(o => o != r && r.IsChildOf(o))).ToList();
 
             foreach (var root in roots) FadeAvoiding(root, keep);
+            SwapGlow();
+        }
+
+        /// <summary>반투명하게 한 UI 안의 발광 셰이더 그림을 기본 머티리얼로 (원래 것은 기억해 두었다가 Restore 에서 되돌림)</summary>
+        private void SwapGlow()
+        {
+            nextScan = Time.unscaledTime + 0.25f;
+            foreach (var entry in faded)
+            {
+                if (entry.Group == null) continue;
+                foreach (var g in entry.Group.GetComponentsInChildren<Graphic>(false))
+                {
+                    var m = g.material;
+                    if (m == null || m.shader == null || m.shader.name != GlowShader) continue;
+                    swapped.Add(new KeyValuePair<Graphic, Material>(g, m));
+                    g.material = null; // = 기본 UI 머티리얼
+                }
+            }
         }
 
         private static void AddRoot(List<Transform> roots, Transform t)
@@ -351,6 +378,14 @@ namespace PocketLegend.InventoryFit
                 }
             }
             faded.Clear();
+            // 같은 그림이 여러 번 기록됐으면(확인 모드 중 게임이 다시 씌운 경우) 마지막 것이 맞으므로 뒤에서부터.
+            // 그 사이 게임이 다른 머티리얼을 씌웠으면(기본 머티리얼이 아니면) 게임 것을 그대로 둠
+            for (int i = swapped.Count - 1; i >= 0; i--)
+            {
+                var g = swapped[i].Key;
+                if (g != null && g.material == g.defaultMaterial) g.material = swapped[i].Value;
+            }
+            swapped.Clear();
         }
     }
 
