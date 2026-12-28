@@ -9,13 +9,15 @@ namespace PocketLegend.ValueBreakdown
     /// <summary>
     /// 추가분이 합쳐서 보이는 수치를 "합계(기본+추가)"로 나눠 보여 준다. 예) "방어 5(3+2) 획득", "16%(5+11)".
     /// 마우스를 올린 설명창에 보임 (상세보기 CardDetailUI 는 게임이 원래 수치로 그려서 그대로).
+    /// 0.3.0: 배고픔(음식 0)일 때 지도 칸 설명창의 "♥-30%" 뒤에 실제로 잃을 체력 "(11)" (옵션 HungerHp).
+    ///        게임 계산식 PlayerData.Food_OnChanged: Hp -= Mathf.RoundToInt(Hp * 0.3f) — 유물 보정 없음, 같은 식으로 계산
     ///  - 풍신기(Weapon_PercentByEmpty): 기본 = 아이템 값(GetValue), 추가 = 빈 칸 수 × 칸당 % (게임 GetHpPercent 의 합계 - 기본)
     ///    모든 언어: 첫 수치 "16%" 뒤에 "(5+11)" (괄호는 80% 크기). 끝 줄 "(위 수치에 포함)" 은 게임 원문 그대로
     ///    (설명창이 5→6줄로 늘 수 있음 — 사용자 결정으로 다른 아이템과 같은 형식으로 통일)
     ///  - 덱 보기처럼 인벤토리가 없는 원래 수치(isOrigin)나 추가분이 0 이면 그대로
     ///  - 비슷한 문구의 고고 무기(Weapon_DurabilityPercentDamage, 남은 내구도마다)는 기본값이 없이 전부 내구도 × % 라서 나눌 것이 없음
     /// </summary>
-    [BepInPlugin(Guid, "Value Breakdown", "0.2.0")]
+    [BepInPlugin(Guid, "Value Breakdown", "0.3.0")]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "pocketlegend.valuebreakdown";
@@ -23,14 +25,24 @@ namespace PocketLegend.ValueBreakdown
         public const string ModCategory = "UI";
         public const string NameKo = "수치 분해 표시";
         public const bool SingleOnly = false;
+        public const string MenuOptions = "Options/HungerHp";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
+        internal static ConfigEntry<bool> HungerHp;
+
+        /// <summary>모드 관리의 세부 옵션 줄에 보일 문구 (value 가 null 이면 항목 이름)</summary>
+        public static string MenuText(string key, string value, bool korean)
+        {
+            if (key == "HungerHp") return value == null ? (korean ? "배고픔 체력 손실 표시" : "Hunger HP loss") : null;
+            return null;
+        }
 
         private void Awake()
         {
             Log = Logger;
             Enabled = Config.Bind("General", "Enabled", true, "모드 사용 여부 (타이틀 화면의 모드 관리에서도 변경 가능)");
+            HungerHp = Config.Bind("Options", "HungerHp", true, "배고픔일 때 지도 칸 설명창의 '♥-30%' 뒤에 실제로 잃을 체력 표시");
             new Harmony(Guid).PatchAll(typeof(Plugin).Assembly);
         }
     }
@@ -71,6 +83,27 @@ namespace PocketLegend.ValueBreakdown
             if (string.IsNullOrEmpty(__result) || !__result.Contains(ValueDescriptionPatch.Close + "%")) return;
             __result = System.Text.RegularExpressions.Regex.Replace(__result,
                 @"(<size=80%>\([^)<]*\)</size>)%", "%$1");
+        }
+    }
+
+    /// <summary>배고픔: 지도 칸 설명창(와 이동 연출 문구)의 "♥-30%" → "♥-30%(11)"</summary>
+    [HarmonyPatch(typeof(MapPointUI), nameof(MapPointUI.GetMoveCostText))]
+    internal static class HungerCostPatch
+    {
+        private const string Key = "<sprite name=HP>-30%";
+
+        private static void Postfix(ref string __result)
+        {
+            try
+            {
+                if (!Plugin.Enabled.Value || !Plugin.HungerHp.Value || string.IsNullOrEmpty(__result)) return;
+                int at = __result.IndexOf(Key, StringComparison.Ordinal);
+                var player = PlayData.Instance?.Value?.playerData;
+                if (at < 0 || player == null) return;
+                int loss = UnityEngine.Mathf.RoundToInt(player.Hp * 0.3f);
+                __result = __result.Insert(at + Key.Length, ValueDescriptionPatch.Open + loss + ValueDescriptionPatch.Close);
+            }
+            catch (Exception e) { Plugin.Log.LogError(e); }
         }
     }
 
